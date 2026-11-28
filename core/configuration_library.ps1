@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 function Invoke-SetupConfiguration {
- param($Hardware,[string]$UserName,[string]$AutoLogonPassword,[string]$DriverPackagePath,[string]$ConfirmedBoard,[string]$ConfirmationComputer,$DriverChoice,[switch]$NonInteractive)
+ param($Hardware,[string]$UserName,[string]$AutoLogonPassword,[string]$DriverPackagePath,[string]$ConfirmedBoard,[string]$ConfirmationComputer,$DriverChoice,[scriptblock]$Completion,[switch]$NonInteractive)
  $ErrorActionPreference='Stop';$skippedModules=@()
 $log=Resolve-NucPath ('Setup-'+(Get-Date -Format yyyyMMdd-HHmmss)+'.log')
 . (Resolve-NucPath 'start_pins_policy_library.ps1')
@@ -76,5 +76,10 @@ try {
     if($stageErrors.Count -or $problems.Count){throw '部分步驟或裝置檢查未完成，已寫入 Setup-Result.json 與 Setup-Progress.json；請查看紀錄後重試。'}
     elseif($pendingModules.Count){Write-Warning ('本輪仍有待處理項目：'+(($pendingModules|ForEach-Object {$_.Module+' / '+$_.Status}) -join '；'))}
     else{Write-Host '本輪一鍵設定完成。' -ForegroundColor Green}
-} finally { $AutoLogonPassword=$null; Stop-Transcript | Out-Null }
+} finally {
+    $AutoLogonPassword=$null
+    # 結束前處理（重開後驗收登記）在轉錄結束前執行，結果與失敗原因會寫進本輪 Setup log；失敗不覆蓋本輪結果。
+    if($Completion){try{& $Completion}catch{Write-Warning ('結束前處理失敗：'+$_.Exception.Message)}}
+    Stop-Transcript | Out-Null
+}
 }

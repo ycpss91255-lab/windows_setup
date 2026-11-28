@@ -27,4 +27,7 @@ if($UserName -ine $env:USERNAME){throw '自動登入帳號必須與目前執行�
 . (Join-Path $PSScriptRoot 'resume_library.ps1')
 $startedAt=Get-Date
 # 有失敗模組時更需要重開後續跑，所以無論本輪結果都嘗試登記；登記只接受本輪產生的同機同帳號結果。
-try { Invoke-SetupConfiguration -Hardware $hardware -UserName $UserName -AutoLogonPassword $AutoLogonPassword -DriverPackagePath $DriverPackagePath -ConfirmedBoard $ConfirmedBoard -ConfirmationComputer $ConfirmationComputer -DriverChoice (Resolve-SetupDriverChoice -Record $SelectionRecord -Hardware $hardware) -NonInteractive:$NonInteractive } finally { $AutoLogonPassword=$null;$null=Invoke-SetupResumeRegistration -PackageRoot $script:NucPackageRoot -Hardware $hardware -StartedAt $startedAt }
+# 登記在轉錄結束前執行，結果寫進本輪 Setup log；設定流程沒機會呼叫時才於最後補登記。
+$resumeState=@{Ran=$false}
+$completion={$resumeState.Ran=$true;$null=Invoke-SetupResumeRegistration -PackageRoot $script:NucPackageRoot -Hardware $hardware -StartedAt $startedAt}
+try { Invoke-SetupConfiguration -Hardware $hardware -UserName $UserName -AutoLogonPassword $AutoLogonPassword -DriverPackagePath $DriverPackagePath -ConfirmedBoard $ConfirmedBoard -ConfirmationComputer $ConfirmationComputer -DriverChoice (Resolve-SetupDriverChoice -Record $SelectionRecord -Hardware $hardware) -Completion $completion -NonInteractive:$NonInteractive } finally { $AutoLogonPassword=$null;if(-not $resumeState.Ran){$null=Invoke-SetupResumeRegistration -PackageRoot $script:NucPackageRoot -Hardware $hardware -StartedAt $startedAt} }

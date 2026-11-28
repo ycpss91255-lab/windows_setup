@@ -30,7 +30,14 @@ try{
  function New-ScheduledTaskAction {param($Execute,$Argument) [pscustomobject]@{Execute=$Execute;Arguments=$Argument}}
  function New-ScheduledTaskPrincipal {param($UserId,$LogonType,$RunLevel) [pscustomobject]@{UserId=$UserId;LogonType=$LogonType;RunLevel=$RunLevel}}
  function New-ScheduledTaskSettingsSet {param([switch]$AllowStartIfOnBatteries,[switch]$DontStopIfGoingOnBatteries,$ExecutionTimeLimit,$MultipleInstances) [pscustomobject]@{ExecutionTimeLimit=$ExecutionTimeLimit;MultipleInstances=$MultipleInstances;Batteries=([bool]$AllowStartIfOnBatteries -and [bool]$DontStopIfGoingOnBatteries)}}
- function Register-ScheduledTask {param($TaskName,$TaskPath,$Description,$Action,$Trigger,$Principal,$Settings,$ErrorAction) $script:registerCount++;$script:tasks[$TaskName]=[pscustomobject]@{TaskName=$TaskName;Description=$Description;Actions=@($Action);Triggers=@($Trigger);Principal=$Principal;Settings=$Settings}}
+ $script:registerFailures=0;$script:untrustOnRegister=$false;$script:sleeps=0;$script:statusDuringRegister=''
+ function Start-Sleep {param($Seconds) $script:sleeps++}
+ function Read-RegistrationRecord {$recordFile=Join-Path $package 'reports\ResumeRegistration-Result.json';if(-not(Test-Path -LiteralPath $recordFile -PathType Leaf)){return $null};Get-Content -LiteralPath $recordFile -Raw -Encoding UTF8|ConvertFrom-Json}
+ function Register-ScheduledTask {param($TaskName,$TaskPath,$Description,$Action,$Trigger,$Principal,$Settings,$ErrorAction)
+  $script:statusDuringRegister=try{(Read-RegistrationRecord).Status}catch{'missing'}
+  if($script:untrustOnRegister){$script:untrusted=(Get-SetupResumePaths).Root}
+  if($script:registerFailures -gt 0){$script:registerFailures--;throw [IO.IOException]::new('fixture scheduler busy')}
+  $script:registerCount++;$script:tasks[$TaskName]=[pscustomobject]@{TaskName=$TaskName;Description=$Description;Actions=@($Action);Triggers=@($Trigger);Principal=$Principal;Settings=$Settings}}
  function Wait-SetupResumeDesktop {param($UserSid,$TimeoutSeconds) $true}
  function Test-SetupResumeRebootPending {$script:rebootPending}
  $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -78,14 +85,40 @@ try{
  Assert ($manifest.Schema -eq 1 -and $manifest.SourceVersion -ceq 'v9.9.9' -and $manifest.Computer -ceq $env:COMPUTERNAME -and $manifest.UserSID -ceq $sid -and @($manifest.Files).Count -eq $expected.Count -and $hashesMatch -and $manifest.Driver.ManifestSHA256 -ceq $selection.ManifestSHA256.ToLowerInvariant()) '清單記錄來源版本、同機同帳號與逐檔 SHA256'
  Assert ((Get-Content -LiteralPath $paths.Attempts -Raw|ConvertFrom-Json).Attempts -eq 0) '登記時自動驗收次數歸零'
  Assert ((Get-Hash (Join-Path $paths.Reports 'Setup-Result.json')) -ceq (Get-Hash (Join-Path $package 'reports/Setup-Result.json'))) '本輪續跑紀錄複製到本機報告位置'
+ $record=Read-RegistrationRecord
+ Assert ($record.Status -ceq 'Registered' -and $record.Registered -and $record.Attempts -eq 1 -and $record.Cleanup -ceq 'NotNeeded' -and $record.FileCount -eq $expected.Count -and @($record.Errors).Count -eq 0 -and $script:statusDuringRegister -ceq 'InProgress') '登記結果寫進 Setup-Result.json 旁的結果檔；進行中先留下 InProgress 紀錄'
  Assert (@($script:acl|Where-Object {$_.Path -eq $paths.Root -and -not $_.UserSid}).Count -eq 1 -and @($script:acl|Where-Object {$_.Path -eq $paths.Runtime -and -not $_.UserSid}).Count -eq 1 -and @($script:acl|Where-Object {$_.Path -eq $paths.Reports -and $_.UserSid -ceq $sid}).Count -eq 1) 'runtime 只給 SYSTEM 與管理員；報告另給原帳號讀取'
 
  $again=Invoke-SetupResumeRegistration -PackageRoot $package -Hardware $hardware -StartedAt (Get-Date).AddMinutes(-5)
  Assert ($again.Registered -and $script:registerCount -eq 2 -and $script:unregisterCount -eq 1 -and $script:tasks.Count -eq 1) '再次執行一鍵流程只取代本工具自己的登記'
 
+ # 暫時性錯誤：有上限地重試，每次原因都記錄。
+ $script:sleeps=0;$script:registerFailures=1
+ $retry=Invoke-SetupResumeRegistration -PackageRoot $package -Hardware $hardware -StartedAt (Get-Date).AddMinutes(-5)
+ $record=Read-RegistrationRecord
+ Assert ($retry.Registered -and $retry.Attempts -eq 2 -and $script:sleeps -eq 1 -and $record.Status -ceq 'Registered' -and @($record.Errors).Count -eq 1 -and ([string]@($record.Errors)[0]).Contains('fixture scheduler busy') -and $script:tasks.ContainsKey($taskName)) '排程暫時失敗時重試後登記，並記錄第一次的原因'
+ $script:sleeps=0;$script:registerFailures=9
+ $exhausted=Invoke-SetupResumeRegistration -PackageRoot $package -Hardware $hardware -StartedAt (Get-Date).AddMinutes(-5)
+ $script:registerFailures=0
+ $record=Read-RegistrationRecord
+ Assert (-not $exhausted.Registered -and $exhausted.Attempts -eq 3 -and $script:sleeps -eq 2 -and $record.Status -ceq 'Failed' -and $record.ErrorType -ceq 'System.IO.IOException' -and $record.Error.Contains('fixture scheduler busy') -and @($record.Errors).Count -eq 3 -and $record.Cleanup -ceq 'Removed' -and -not(Test-Path -LiteralPath $paths.Root) -and -not $script:tasks.ContainsKey($taskName)) '暫時性錯誤最多嘗試 3 次，失敗原因與清除結果寫進結果檔'
+ # 實機現象：runtime 已複製、排程不存在、目錄未清除；現在原因與未清除狀態都留在結果檔。
+ $script:sleeps=0;$script:registerFailures=9;$script:untrustOnRegister=$true
+ $kept=Invoke-SetupResumeRegistration -PackageRoot $package -Hardware $hardware -StartedAt (Get-Date).AddMinutes(-5)
+ $script:registerFailures=0;$script:untrustOnRegister=$false;$script:untrusted=''
+ $record=Read-RegistrationRecord
+ Assert (-not $kept.Registered -and (Test-Path -LiteralPath (Join-Path $paths.Runtime 'core\paths.ps1')) -and -not $script:tasks.ContainsKey($taskName) -and $record.Status -ceq 'Failed' -and ([string]$record.Cleanup).StartsWith('Kept') -and ([string]$record.Cleanup).Contains('保留') -and @($record.Errors).Count -eq 2) ('排程失敗且目錄無法清除時，結果檔記錄原因與未清除狀態；cleanup='+$record.Cleanup)
+ Remove-Item -LiteralPath $paths.Root -Recurse -Force
+ # 本輪結束時間以 UTC 記錄也能正確比對。
+ Write-SetupResultFixture (Get-Date).ToUniversalTime()
+ $utc=Invoke-SetupResumeRegistration -PackageRoot $package -Hardware $hardware -StartedAt (Get-Date).AddMinutes(-5)
+ Assert ($utc.Registered) ('本輪結束時間的時區表示不影響登記；error='+$utc.Error)
+ $script:sleeps=0
  Write-SetupResultFixture (Get-Date).AddHours(-1)
  $stale=Invoke-SetupResumeRegistration -PackageRoot $package -Hardware $hardware -StartedAt (Get-Date).AddMinutes(-5)
  Assert (-not $stale.Registered -and $stale.Error.Contains('不是本輪') -and -not $script:tasks.ContainsKey($taskName) -and -not(Test-Path -LiteralPath $paths.Root)) '本輪沒有新的續跑紀錄時不登記，並移除先前的登記與暫存'
+ $record=Read-RegistrationRecord
+ Assert ($record.Status -ceq 'Failed' -and $record.Attempts -eq 1 -and $script:sleeps -eq 0 -and $record.Error.Contains('不是本輪') -and $record.Cleanup -ceq 'Removed') '本輪紀錄不符時不重試，並記錄原因與清除結果'
  Write-SetupResultFixture (Get-Date)
 
  $script:tasks[$taskName]=[pscustomobject]@{TaskName=$taskName;Description='someone else';Actions=@([pscustomobject]@{Execute='cmd.exe';Arguments='/c other'})}
@@ -99,6 +132,7 @@ try{
  $untrustedRun=Invoke-SetupResumeRegistration -PackageRoot $package -Hardware $hardware -StartedAt (Get-Date).AddMinutes(-5)
  $script:untrusted=''
  Assert (-not $untrustedRun.Registered -and $untrustedRun.Error.Contains('不可信') -and (Test-Path -LiteralPath $marker) -and -not $script:tasks.ContainsKey($taskName)) ('不可信的 resume 目錄停止接管並保留原資料；error='+$untrustedRun.Error)
+ Assert (([string](Read-RegistrationRecord).Cleanup).StartsWith('Kept')) '不可信目錄未清除的狀態寫進結果檔'
  Remove-Item -LiteralPath $paths.Root -Recurse -Force
 
  $badHardware=[pscustomobject]@{DriverProfileId='p1';DriverPackagePath=$driverPackage;DriverSelection=[pscustomobject]@{SchemaVersion=1;PackageSHA256=$selection.PackageSHA256;ManifestSHA256=('0'*64)}}
