@@ -31,7 +31,9 @@ try{
  function New-ScheduledTaskPrincipal {param($UserId,$LogonType,$RunLevel) [pscustomobject]@{UserId=$UserId;LogonType=$LogonType;RunLevel=$RunLevel}}
  function New-ScheduledTaskSettingsSet {param([switch]$AllowStartIfOnBatteries,[switch]$DontStopIfGoingOnBatteries,$ExecutionTimeLimit,$MultipleInstances) [pscustomobject]@{ExecutionTimeLimit=$ExecutionTimeLimit;MultipleInstances=$MultipleInstances;Batteries=([bool]$AllowStartIfOnBatteries -and [bool]$DontStopIfGoingOnBatteries)}}
  $script:registerFailures=0;$script:untrustOnRegister=$false;$script:sleeps=0;$script:statusDuringRegister=''
- function Start-Sleep {param($Seconds) $script:sleeps++}
+ $script:sleepSnapshots=@()
+ # 等待重試時讀回結果檔：使用者此時關窗或重開，檔案必須已有目前嘗試數與每次錯誤。
+ function Start-Sleep {param($Seconds) $script:sleeps++;$snapshot=Read-RegistrationRecord;$script:sleepSnapshots+=,([string]$snapshot.Status+'|'+$snapshot.Attempts+'|'+@($snapshot.Errors).Count+'|'+[string](@($snapshot.Errors)|Select-Object -Last 1))}
  function Read-RegistrationRecord {$recordFile=Join-Path $package 'reports\ResumeRegistration-Result.json';if(-not(Test-Path -LiteralPath $recordFile -PathType Leaf)){return $null};Get-Content -LiteralPath $recordFile -Raw -Encoding UTF8|ConvertFrom-Json}
  function Register-ScheduledTask {param($TaskName,$TaskPath,$Description,$Action,$Trigger,$Principal,$Settings,$ErrorAction)
   $script:statusDuringRegister=try{(Read-RegistrationRecord).Status}catch{'missing'}
@@ -97,10 +99,12 @@ try{
  $retry=Invoke-SetupResumeRegistration -PackageRoot $package -Hardware $hardware -StartedAt (Get-Date).AddMinutes(-5)
  $record=Read-RegistrationRecord
  Assert ($retry.Registered -and $retry.Attempts -eq 2 -and $script:sleeps -eq 1 -and $record.Status -ceq 'Registered' -and @($record.Errors).Count -eq 1 -and ([string]@($record.Errors)[0]).Contains('fixture scheduler busy') -and $script:tasks.ContainsKey($taskName)) '排程暫時失敗時重試後登記，並記錄第一次的原因'
- $script:sleeps=0;$script:registerFailures=9
+ $script:sleeps=0;$script:registerFailures=9;$script:sleepSnapshots=@()
  $exhausted=Invoke-SetupResumeRegistration -PackageRoot $package -Hardware $hardware -StartedAt (Get-Date).AddMinutes(-5)
  $script:registerFailures=0
  $record=Read-RegistrationRecord
+ $waitSnapshots=@($script:sleepSnapshots)
+ Assert ($waitSnapshots.Count -eq 2 -and $waitSnapshots[0].StartsWith('InProgress|1|1|第 1 次') -and $waitSnapshots[0].Contains('fixture scheduler busy') -and $waitSnapshots[1].StartsWith('InProgress|2|2|第 2 次') -and $waitSnapshots[1].Contains('fixture scheduler busy')) ('重試等待期間結果檔已寫入目前嘗試數與每次錯誤 '+($waitSnapshots -join ' / '))
  Assert (-not $exhausted.Registered -and $exhausted.Attempts -eq 3 -and $script:sleeps -eq 2 -and $record.Status -ceq 'Failed' -and $record.ErrorType -ceq 'System.IO.IOException' -and $record.Error.Contains('fixture scheduler busy') -and @($record.Errors).Count -eq 3 -and $record.Cleanup -ceq 'Removed' -and -not(Test-Path -LiteralPath $paths.Root) -and -not $script:tasks.ContainsKey($taskName)) '暫時性錯誤最多嘗試 3 次，失敗原因與清除結果寫進結果檔'
  # 實機現象：runtime 已複製、排程不存在、目錄未清除；現在原因與未清除狀態都留在結果檔。
  $script:sleeps=0;$script:registerFailures=9;$script:untrustOnRegister=$true

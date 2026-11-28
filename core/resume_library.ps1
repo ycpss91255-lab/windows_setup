@@ -166,7 +166,9 @@ function Invoke-SetupResumeRegistration {
  Write-SetupResumeRegistrationRecord -Path $recordPath -Value $record
  $failure=$null;$published=$null;$errors=@()
  for($attempt=1;$attempt -le $MaxAttempts;$attempt++){
-  $record.Attempts=$attempt
+  # 每次嘗試開始與失敗後都寫回結果檔，等待重試時被關窗或重開也留得下目前次數與原因。
+  $record.Attempts=$attempt;$record.Errors=$errors
+  Write-SetupResumeRegistrationRecord -Path $recordPath -Value $record
   try{
    if(Test-SetupResumeRuntime -PackageRoot $PackageRoot){throw '目前就在本機續跑位置執行，不重新登記。'}
    if(-not(Test-Path -LiteralPath $ResultPath -PathType Leaf)){throw '本輪沒有產生 Setup-Result.json。'}
@@ -182,6 +184,8 @@ function Invoke-SetupResumeRegistration {
   }catch{
    $failure=$_.Exception
    $errors+=('第 '+$attempt+' 次：'+$failure.GetType().FullName+'：'+$failure.Message)
+   $record.Errors=$errors
+   Write-SetupResumeRegistrationRecord -Path $recordPath -Value $record
    if($attempt -ge $MaxAttempts -or -not(Test-SetupResumeTransientError $failure)){break}
    Write-Warning ('登記重開後自動驗收遇到暫時性錯誤，'+$RetryDelaySeconds+' 秒後重試（'+$attempt+'/'+$MaxAttempts+'）：'+$failure.Message)
    Start-Sleep -Seconds $RetryDelaySeconds
