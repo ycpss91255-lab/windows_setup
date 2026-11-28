@@ -295,7 +295,7 @@ jobs:
       - name: 執行 Windows PowerShell 5.1 隔離測試
         if: needs.classify.outputs.test_scope != 'scoped'
         run: |
-          & .\script\test\run_ci.ps1 -ReportDirectory (Join-Path $env:RUNNER_TEMP 'NUC-CI-Results')
+          & .\script\test\run_ci.ps1 -ReportDirectory (Join-Path $env:RUNNER_TEMP 'NUC-CI-Results') -Parallelism 2
       - name: 只執行受影響的 Windows PowerShell 5.1 隔離測試
         if: needs.classify.outputs.test_scope == 'scoped'
         env:
