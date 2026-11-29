@@ -1,0 +1,63 @@
+{
+  "Issue": 495,
+  "CapturedAt": "2026-11-29T05:05:58.3934645Z",
+  "Sid": "S-1-5-21-1-2-3-500",
+  "ImageState": "IMAGE_STATE_SPECIALIZE_RESEAL_TO_AUDIT",
+  "ProgramFilesX86": "C:\\Program Files (x86)",
+  "UnfixedRoute": "RejectUnknownSetupState",
+  "UnfixedRechecks": 30,
+  "UnfixedReason": "同一工作階段仍有安裝或系統準備程序（setup.exe）",
+  "ObservedProcess": {
+    "Name": "setup.exe",
+    "ProcessId": 7000,
+    "SessionId": 1,
+    "ExecutablePath": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\152.0.4191.66\\Installer\\setup.exe",
+    "CommandLine": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\152.0.4191.66\\Installer\\setup.exe\" --msedge --launch-msedge-after-unlock --verbose-logging --system-level",
+    "ParentProcessId": 6916
+  },
+  "RejectRecord": {
+    "Schema": 1,
+    "TimeUtc": "2026-11-29T05:05:58.3934645Z",
+    "Route": "RejectUnknownSetupState",
+    "ImageState": "IMAGE_STATE_SPECIALIZE_RESEAL_TO_AUDIT",
+    "IsAdministrator": true,
+    "BuiltinAdministrator": true,
+    "DesktopOwned": true,
+    "Rechecks": 30,
+    "SysprepDialogClosed": false,
+    "Reasons": [
+      "同一工作階段仍有安裝或系統準備程序（setup.exe）"
+    ],
+    "ModeFacts": {
+      "Build": 26300,
+      "IsWinPE": false,
+      "LocalBuiltin": true,
+      "OobeApiSucceeded": true,
+      "OobeComplete": false,
+      "OobeInProgress": 1,
+      "OobeProcessInSession": false,
+      "OobeProcessNames": [],
+      "ProductType": 1,
+      "ProfileMatches": true,
+      "ReadSucceeded": true,
+      "SetupInProgress": 0,
+      "SetupProcesses": [
+        {
+          "CommandLine": "\"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\152.0.4191.66\\Installer\\setup.exe\" --msedge --launch-msedge-after-unlock --verbose-logging --system-level",
+          "OwnerIsSystem": false,
+          "ParentProcessId": 6916,
+          "Name": "setup.exe",
+          "OwnerIsSelf": true,
+          "ExecutablePath": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\152.0.4191.66\\Installer\\setup.exe",
+          "ProcessId": 7000,
+          "ParentName": null
+        }
+      ],
+      "SetupProcessInSession": true,
+      "SetupProcessNames": [
+        "setup.exe"
+      ],
+      "SysprepProcessIds": []
+    }
+  }
+}
