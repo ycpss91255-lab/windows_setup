@@ -30,7 +30,7 @@ function Hide-SetupInitUserPath($Text) {
  }catch{}
  return $value
 }
-# Identity of a same-session Setup process, recorded for diagnosis only (#495: not yet confirmed on a device, never used to allow); lookups of parent and owner are best effort.
+# Identity of a same-session Setup process, recorded for diagnosis (#495); only Test-SetupInitEdgeInstallerProcess, which reads the raw process, affects the decision; lookups of parent and owner are best effort.
 function Get-SetupInitProcessIdentity {
  param($Process,$Identity)
  $parentName=$null;$ownerSelf=$null;$ownerSystem=$null

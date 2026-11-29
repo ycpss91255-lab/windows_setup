@@ -64,6 +64,14 @@ try{
   $facts=Collect $case.Value
   Assert ($facts.ReadSucceeded -and $facts.SetupProcessInSession -eq $true -and @($facts.SetupProcessNames) -contains 'setup.exe' -and (Route $facts) -ceq 'RejectUnknownSetupState') ('照舊拒絕：'+$case.Key)
  }
+ # Edge 安裝程式與 Sysprep 對話框並存（稽核桌面預設會開啟對話框）：排除 Edge 後只剩 sysprep.exe，交由 #482 的「只有 Sysprep 對話框」流程處理。
+ $facts=Collect @((New-Proc $edgePath $edgeCommand),(New-Proc 'C:\Windows\System32\Sysprep\sysprep.exe' 'C:\Windows\System32\Sysprep\sysprep.exe' 'sysprep.exe' 4242))
+ $p=@($facts.SetupProcesses)
+ Assert ($facts.SetupProcessInSession -eq $true -and (@($facts.SetupProcessNames) -join ',') -ceq 'sysprep.exe' -and (@($facts.SysprepProcessIds) -join ',') -ceq '4242' -and $p.Count -eq 2 -and @($p|Where-Object {$_.Name -ceq 'setup.exe' -and $_.EdgeInstaller -eq $true}).Count -eq 1 -and @($p|Where-Object {$_.Name -ceq 'sysprep.exe' -and $_.EdgeInstaller -eq $false}).Count -eq 1) 'Edge 安裝程式與 Sysprep 對話框並存時只列 sysprep.exe，兩者身分皆保留'
+ Assert ((Route $facts) -ceq 'RejectUnknownSetupState' -and [bool](Test-InitSysprepDialogOnlyBlocker -Sid $sid -ImageState $state -IsAdministrator $true -DesktopOwned $true -ModeFacts $facts)) 'Edge 安裝程式與 Sysprep 對話框並存時屬於只有 Sysprep 對話框擋住的情境'
+ $facts=Collect @((New-Proc 'C:\Windows\System32\oobe\setup.exe' 'C:\Windows\System32\oobe\setup.exe' 'setup.exe' 7001),(New-Proc 'C:\Windows\System32\Sysprep\sysprep.exe' 'C:\Windows\System32\Sysprep\sysprep.exe' 'sysprep.exe' 4242))
+ Assert (-not [bool](Test-InitSysprepDialogOnlyBlocker -Sid $sid -ImageState $state -IsAdministrator $true -DesktopOwned $true -ModeFacts $facts)) '其他 setup.exe 與 Sysprep 對話框並存時照舊不關閉對話框'
+
  [Environment]::SetEnvironmentVariable($envName,$null)
  $facts=Collect @((New-Proc $edgePath $edgeCommand))
  Assert ($facts.SetupProcessInSession -eq $true -and (Route $facts) -ceq 'RejectUnknownSetupState') '照舊拒絕：取不到 %ProgramFiles(x86)%'
