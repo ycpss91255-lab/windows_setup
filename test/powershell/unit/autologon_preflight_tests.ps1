@@ -46,6 +46,12 @@ try{
  try{$failure='';try{$null=Receive-SetupAutoLogonHandoff -Path $outside}catch{$failure=$_.Exception.Message}
   Assert ($failure -match '位置不符合' -and [IO.File]::Exists($outside)) '暫存資料夾以外的檔案不讀不刪'}finally{[IO.File]::Delete($outside)}
  foreach($bad in @('relative.dat',(Join-Path $fixture 'other.dat'),(Join-Path $fixture 'windows_setup_autologon_ABC.dat'),'')){Assert (-not (Test-SetupAutoLogonHandoffPath -Path $bad)) ('拒絕非交接檔路徑 '+$bad)}
+ # 換成另一個帳號提權：提權後程序的 TEMP 不同，仍須刪掉原使用者留下的交接檔；名稱不符的檔案不刪。
+ $original=Protect-SetupAutoLogonHandoff -Credential (Secure 'fixture-secret');$foreign=Join-Path $fixture 'foreign.dat';[IO.File]::WriteAllText($foreign,'x')
+ $otherTemp=Join-Path $fixture 'other_admin_temp';[void][IO.Directory]::CreateDirectory($otherTemp);$env:TEMP=$otherTemp
+ Remove-SetupAutoLogonHandoff -Path $original;Remove-SetupAutoLogonHandoff -Path $foreign;Remove-SetupAutoLogonHandoff -Path 'windows_setup_autologon_0123456789abcdef0123456789abcdef.dat'
+ Assert (-not [IO.File]::Exists($original) -and [IO.File]::Exists($foreign)) '提權後 TEMP 不同時仍刪除固定格式的交接檔，不刪其他檔案'
+ $env:TEMP=$fixture
  $broken=Join-Path $fixture ('windows_setup_autologon_'+[guid]::NewGuid().ToString('N')+'.dat');[IO.File]::WriteAllText($broken,'not-dpapi')
  $failure='';try{$null=Receive-SetupAutoLogonHandoff -Path $broken}catch{$failure=$_.Exception.Message}
  Assert ($failure -match '無法讀取' -and -not [IO.File]::Exists($broken)) '無法解密時停止且不留下交接檔'

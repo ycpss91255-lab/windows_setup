@@ -65,8 +65,14 @@ function Protect-SetupAutoLogonHandoff {
  return $path
 }
 function Remove-SetupAutoLogonHandoff {
+ # 刪除只核對絕對路徑與固定檔名：換成另一個帳號提權時，交接檔在原使用者的 TEMP，不在目前程序的 TEMP。
  param([string]$Path)
- if((Test-SetupAutoLogonHandoffPath -Path $Path) -and [IO.File]::Exists($Path)){[IO.File]::Delete($Path)}
+ if(-not $Path){return}
+ try{
+  if(-not [IO.Path]::IsPathRooted($Path)){return}
+  $full=[IO.Path]::GetFullPath($Path)
+  if(([IO.Path]::GetFileName($full) -cmatch '\Awindows_setup_autologon_[0-9a-f]{32}\.dat\z') -and [IO.File]::Exists($full)){[IO.File]::Delete($full)}
+ }catch{return}
 }
 function Receive-SetupAutoLogonHandoff {
  # 讀出後立即刪檔，再解密；失敗也不留下交接檔。

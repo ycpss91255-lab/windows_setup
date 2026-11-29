@@ -81,6 +81,7 @@ function global:Restart-Computer {throw 'blocked reboot'}
 function global:Add-WindowsCapability {throw 'blocked capability'}
 $arguments=@{UserName=$User;AutoLogonPassword='fixture-secret';ExpectedUserSID=$Sid;ConfirmedBoard=$Board;ConfirmationComputer=$Computer;NonInteractive=$NonInteractive}
 if(-not $OmitDriver){$arguments.DriverPackagePath=$env:FIXTURE_DRIVER}
+if($env:FIXTURE_HANDOFF){$arguments.AutoLogonCredentialPath=$env:FIXTURE_HANDOFF}
 & $Entry @arguments
 '@,$utf)
 # 重播提權命令時沿用同一組防護替身，只換成提權後的管理員狀態。
@@ -99,7 +100,10 @@ try{
    $user=if($case -eq 'user_mismatch'){$env:USERNAME+'_other'}else{$env:USERNAME};if($case -in @('driver_empty','driver_omitted')){$driver=''}
    $env:FIXTURE_DRIVER=$driver;$arguments=@('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$wrapper,'-Entry',$entry,'-Sid',$sid,'-Board','board','-Computer','computer','-User',$user,'-NonInteractive');if($case -eq 'driver_omitted'){$arguments+='-OmitDriver'}
    $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe';$priorPreference=$ErrorActionPreference;$ErrorActionPreference='Continue'
+   # 換成另一個帳號提權時，交接檔位於原使用者的暫存資料夾，而不是提權後程序的 TEMP。
+   $env:FIXTURE_HANDOFF='';if($case -eq 'sid' -and $entry -eq $canonical){$otherTemp=Join-Path $fixture 'original_user_temp';[void][IO.Directory]::CreateDirectory($otherTemp);$env:FIXTURE_HANDOFF=Join-Path $otherTemp ('windows_setup_autologon_'+[guid]::NewGuid().ToString('N')+'.dat');[IO.File]::WriteAllText($env:FIXTURE_HANDOFF,'fixture-dpapi')}
    try{& $powershell @arguments *> $output;$exit=$LASTEXITCODE}finally{$ErrorActionPreference=$priorPreference}
+   if($env:FIXTURE_HANDOFF){Assert (-not [IO.File]::Exists($env:FIXTURE_HANDOFF)) '提權後帳號改變時刪除原使用者暫存資料夾的交接檔';$env:FIXTURE_HANDOFF=''}
    $events=Join-Path $logs 'events.txt';$capture=Join-Path $logs 'elevation.txt';$data=Join-Path $logs 'configuration.json';$childText=Get-Content -LiteralPath $output -Raw
    if($case -eq 'sid'){Assert ($exit -ne 0 -and (Test-Path (Join-Path $logs 'identity.txt')) -and $childText.Contains('提權後帳號已改變') -and -not(Test-Path $events) -and -not(Test-Path $capture) -and -not(Test-Path $data)) 'wrong SID stops before fixture effects';continue}
    if($case -eq 'elevation'){
@@ -162,4 +166,4 @@ param($DriverPackagePath,$ConfirmedBoard,$ConfirmationComputer,[switch]$NonInter
   Assert ((SamePath $startResult.Driver $startDriver) -and $startResult.Board -ceq 'board' -and $startResult.Computer -ceq 'computer' -and $startResult.NonInteractive) 'start entry selects canonical fixture and forwards driver flags'
   foreach($flag in @('AfterRestart','VerifyOnly')){$flags=@{};$flags[$flag]=$true;$rejected=$false;try{& (Join-Path $startFixture 'start_windows.ps1') @flags -ConfirmedBoard 'board'}catch{$rejected=$true};Assert $rejected ('verification route rejects new confirmation '+$flag)}
  }finally{$env:FIXTURE_START_CAPTURE=$oldStart}
-} finally {$env:TEMP=$oldTemp;$env:TMP=$oldTmp;$env:ProgramData=$oldProgram;$env:FIXTURE_LOG=$oldLog;$env:FIXTURE_ADMIN=$oldAdmin;$env:FIXTURE_FAIL=$oldFail;$env:FIXTURE_DRIVER=$oldDriver;$env:FIXTURE_ELEVATION_FAIL=$oldElevationFail}
+} finally {$env:TEMP=$oldTemp;$env:TMP=$oldTmp;$env:ProgramData=$oldProgram;$env:FIXTURE_LOG=$oldLog;$env:FIXTURE_ADMIN=$oldAdmin;$env:FIXTURE_FAIL=$oldFail;$env:FIXTURE_DRIVER=$oldDriver;$env:FIXTURE_ELEVATION_FAIL=$oldElevationFail;$env:FIXTURE_HANDOFF=$null}
