@@ -13,30 +13,31 @@ function New-InstalledPackage([string]$FullName){$parts=$FullName.Split('_');[ps
 function Reset-Scene([string]$Mode){
  # Field counts (108 before - 24 removed = 84 after) show GameAssist was already installed when cleanup started.
  $script:mode=$Mode;$script:installed=@(New-InstalledPackage $fieldName);$script:provisioned=@([pscustomobject]@{DisplayName=$target;PackageName=$fieldName})
- $script:removed=@();$script:provisionedCalls=0;$script:installedCalls=0;$script:waits=0;$script:provisionedQueryFail=$false;$script:stickyInstalled=$false
+ $script:removed=@();$script:provisionedCalls=0;$script:installedCalls=0;$script:waits=0;$script:waitSeconds=0;$script:provisionedQueryFail=$false
+ # Field events: Remove-AppxPackage -AllUsers also deprovisions and reports success, yet the package stays Installed.
+ $script:stickyInstalled=($Mode -in @('field','manual'))
+ if($Mode -eq 'manual'){$script:provisioned=@()}
 }
 function Get-AppxPackage {param([switch]$AllUsers,$PackageTypeFilter) if(-not $AllUsers){throw 'all users required'};if('Bundle' -notin $PackageTypeFilter){return @($script:installed|Where-Object {-not $_.IsBundle})};$script:installed}
 function Get-AppxProvisionedPackage {param([switch]$Online) if(-not $Online){throw 'online required'};if($script:provisionedQueryFail){throw 'fixture provisioned query failed'};$script:provisioned}
 function Remove-AppxPackage {param($Package,[switch]$AllUsers)
  if(-not $AllUsers){throw 'all users required'};$script:installedCalls++;$script:removed+=('installed:'+$Package)
+ if($script:mode -in @('field','manual','removable')){$script:provisioned=@($script:provisioned|Where-Object {$_.PackageName -cne $Package})}
  if(-not $script:stickyInstalled){$script:installed=@($script:installed|Where-Object {$_.PackageFullName -cne $Package})}
 }
 function Remove-AppxProvisionedPackage {param($PackageName,[switch]$Online)
  if(-not $Online){throw 'online required'};$script:provisionedCalls++;$script:removed+=('provisioned:'+$PackageName)
+ # Field event 801: the AllUserStore key was already gone, so the second deletion reports file not found.
+ if(-not @($script:provisioned|Where-Object {$_.PackageName -ceq $PackageName}).Count){throw (New-Object IO.FileNotFoundException $fieldMessage)}
  switch($script:mode){
-  'field' {
-   # Inferred order (see fixture readme): the record is already gone and the app is installed for the user again.
-   $script:provisioned=@($script:provisioned|Where-Object {$_.PackageName -cne $PackageName})
-   $script:installed=@($script:installed)+@(New-InstalledPackage $fieldName)
-   throw (New-Object IO.FileNotFoundException $fieldMessage)
-  }
   'stuck' {throw (New-Object IO.FileNotFoundException $fieldMessage)}
-  'flaky' {if($script:provisionedCalls -eq 1){throw (New-Object IO.FileNotFoundException $fieldMessage)};$script:provisioned=@($script:provisioned|Where-Object {$_.PackageName -cne $PackageName})}
+  'flaky' {if($script:provisionedCalls -eq 1){throw (New-Object IO.FileNotFoundException $fieldMessage)}}
   'rereadFail' {$script:provisionedQueryFail=$true;throw (New-Object IO.FileNotFoundException $fieldMessage)}
  }
+ $script:provisioned=@($script:provisioned|Where-Object {$_.PackageName -cne $PackageName})
 }
 $sw=[Diagnostics.Stopwatch]::StartNew();Wait-SetupDebloatRetry -Seconds 0;Assert ($sw.Elapsed.TotalSeconds -lt 5) '實際重試等待包裝可呼叫'
-function Wait-SetupDebloatRetry {param([int]$Seconds) $script:waits++}
+function Wait-SetupDebloatRetry {param([int]$Seconds) $script:waits++;$script:waitSeconds=$Seconds}
 function Invoke-SetupDebloatNative {param($Arguments) 0}
 function Invoke-SetupDebloatOneDrive {param($ModuleRoot)}
 function Get-SetupDebloatFeaturePlan {param($ModuleRoot) @()}
@@ -50,13 +51,23 @@ try {
  [IO.File]::WriteAllText((Join-Path $module 'debloat_apps.txt'),$target)
  [IO.File]::WriteAllText((Join-Path $module 'debloat_profile.json'),'{"Features":["Fixture"]}')
  $report=Join-Path $fixture 'report/result.json'
- # Field replay: the whole Debloat stage must end clean, not only the helper's error list.
+ # Field replay: removal reports success but GameAssist stays; the stage must fail with the real cause, not the stale not-found message.
  Reset-Scene 'field';$thrown=$null
- try{$r=Invoke-SetupDebloat -ModuleRoot $module -ReportPath $report}catch{$thrown=$_.Exception.Message}
+ try{Invoke-SetupDebloat -ModuleRoot $module -ReportPath $report|Out-Null}catch{$thrown=$_.Exception.Message}
  $saved=Get-Content -LiteralPath $report -Raw -Encoding UTF8|ConvertFrom-Json
- Assert ($null -eq $thrown -and $saved.Success -and @($saved.SelectedRemaining).Count -eq 0 -and @($saved.ProvisionedRemaining).Count -eq 0) '現場重放：預佈建回報找不到檔案後重新讀取確認，已安裝的 GameAssist 也移除，清理階段成功'
- Assert ($saved.AdditionalApps.Success -and @($saved.AdditionalApps.Errors).Count -eq 0 -and @($saved.AdditionalApps.Notes|Where-Object {$_ -like ('*'+$fieldMessage.Trim()+'*')}).Count -eq 1) '現場重放：原始錯誤如實記錄為已重新讀取確認的備註'
- Assert ($script:provisionedCalls -eq 1 -and $script:installedCalls -eq 2 -and @($script:removed|Where-Object {$_ -ceq ('installed:'+$fieldName)}).Count -eq 2 -and @($script:installed).Count -eq 0) '現場重放：預佈建不重複移除，重新出現的已安裝套件以完整名稱再移除一次'
+ $stillThere=@($saved.AdditionalApps.Errors|Where-Object {$_ -like ($target+' 移除指令已執行*讀回仍存在*'+$fieldName+'*')})
+ Assert ($stillThere.Count -eq 1 -and @($saved.AdditionalApps.Errors).Count -eq 1) '現場重放：移除指令回報成功但等待後讀回仍存在，如實回報為失敗原因'
+ Assert (@($saved.AdditionalApps.Notes|Where-Object {$_ -like ('*'+$fieldMessage.Trim()+'*重新讀取確認已不在預佈建清單*')}).Count -eq 1) '現場重放：預佈建找不到檔案經重新讀取確認後記為備註，不當成失敗原因'
+ Assert ($null -ne $thrown -and -not $saved.Success -and -not $saved.AdditionalApps.Success -and $target -in $saved.SelectedRemaining) '現場重放：GameAssist 仍安裝時清理階段判失敗，不放寬'
+ Assert ($script:waits -eq 3 -and $script:waitSeconds -ge 10 -and $script:installedCalls -eq 3 -and $script:provisionedCalls -eq 1) '現場重放：移除後等待再讀回，有上限重試（3 次讀回、2 次重新移除）'
+ # Manual re-run scene: no provisioned record, removal reports success, package stays; the helper must not claim success.
+ Reset-Scene 'manual'
+ $m=Invoke-SetupDebloatMissingApps -AppIds @($target)
+ Assert (-not $m.Success -and @($m.Errors|Where-Object {$_ -like '*讀回仍存在*'}).Count -eq 1 -and $script:waits -eq 3) '手動重跑重放：移除回報成功但仍存在時補充清理不得回報成功'
+ # Removal that really takes effect passes after the settle wait.
+ Reset-Scene 'removable'
+ $m=Invoke-SetupDebloatMissingApps -AppIds @($target)
+ Assert ($m.Success -and @($m.Errors).Count -eq 0 -and $script:waits -eq 1 -and $script:installedCalls -eq 1 -and @($script:installed).Count -eq 0 -and @($script:provisioned).Count -eq 0) '確實移除時等待後讀回不存在才判成功'
  # Bounded retry when the provisioned record is still there after each failure.
  Reset-Scene 'stuck'
  $m=Invoke-SetupDebloatMissingApps -AppIds @($target)
@@ -68,18 +79,14 @@ try {
  Assert ($failed -and -not $saved.Success -and $target -in $saved.ProvisionedRemaining) '預佈建最終仍存在時清理階段失敗'
  Reset-Scene 'flaky'
  $m=Invoke-SetupDebloatMissingApps -AppIds @($target)
- Assert ($m.Success -and $script:provisionedCalls -eq 2 -and $script:waits -eq 1 -and @($m.Errors).Count -eq 0) '重試後成功移除不回報失敗'
+ Assert ($m.Success -and $script:provisionedCalls -eq 2 -and $script:waits -eq 2 -and @($m.Errors).Count -eq 0) '重試後成功移除不回報失敗'
  Reset-Scene 'rereadFail'
  $m=Invoke-SetupDebloatMissingApps -AppIds @($target)
  Assert (-not $m.Success -and @($m.Errors|Where-Object {$_ -like ('*'+$fieldMessage.Trim()+'*') -and $_ -like '*重新讀取*'}).Count -eq 1 -and $script:provisionedCalls -eq 1) '移除失敗後無法重新讀取時不得視為已移除'
- # The installed copy that keeps coming back is bounded and reported.
- # 1 removal from the first snapshot plus 3 bounded re-checks.
- Reset-Scene 'field';$script:stickyInstalled=$true
- $m=Invoke-SetupDebloatMissingApps -AppIds @($target)
- Assert (-not $m.Success -and $script:installedCalls -eq 4 -and @($m.Errors|Where-Object {$_ -like ($target+'*仍存在*')}).Count -eq 1) '已安裝套件重試移除仍存在時如實回報失敗'
+ # Redeployed with a mismatched identity: never removed by guess.
  $bad=New-InstalledPackage $fieldName;$bad.PackageFamilyName=$target+'_other'
- Reset-Scene 'field';$script:provisioned=@([pscustomobject]@{DisplayName=$target;PackageName=$fieldName})
- function Remove-AppxProvisionedPackage {param($PackageName,[switch]$Online) $script:provisionedCalls++;$script:provisioned=@();$script:installed=@($bad);throw (New-Object IO.FileNotFoundException $fieldMessage)}
+ Reset-Scene 'removable'
+ function Wait-SetupDebloatRetry {param([int]$Seconds) $script:waits++;$script:installed=@($bad)}
  $m=Invoke-SetupDebloatMissingApps -AppIds @($target)
  Assert (-not $m.Success -and $script:installedCalls -eq 1 -and @($m.Errors|Where-Object {$_ -like '*身分不符*'}).Count -eq 1) '重新查詢到身分不符的已安裝套件不移除'
 } finally {

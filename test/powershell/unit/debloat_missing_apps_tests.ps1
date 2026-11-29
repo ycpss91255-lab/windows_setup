@@ -3,11 +3,11 @@ $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 . (Join-Path $root 'modules/debloat/debloat_library.ps1')
 function Assert([bool]$Value,[string]$Name){Write-Host ('@@ASSERT@@'+(@{Name=$Name;Passed=$Value}|ConvertTo-Json -Compress));if(-not $Value){throw $Name}}
-$script:installed=@();$script:provisioned=@();$script:removed=@();$script:fail='';$script:removeBundleChildren=$false
+$script:installed=@();$script:provisioned=@();$script:removed=@();$script:fail='';$script:removeBundleChildren=$false;$script:stuck=@()
 function Get-AppxPackage {param([switch]$AllUsers,$PackageTypeFilter) if(-not $AllUsers){throw 'all users required'};if($script:fail -eq 'query_installed' -and 'Framework' -notin $PackageTypeFilter){throw 'fixture query failed'};if($script:fail -eq 'readback_installed' -and 'Framework' -in $PackageTypeFilter){$script:readbackCalls++;if($script:readbackCalls -gt 1){throw 'fixture readback failed'}};if(-not $PackageTypeFilter -or 'Bundle' -notin $PackageTypeFilter){return @($script:installed|Where-Object {-not $_.IsBundle})};$script:installed}
 function Get-AppxProvisionedPackage {param([switch]$Online) if(-not $Online){throw 'online required'};if($script:fail -eq 'query_provisioned'){throw 'fixture query failed'};$script:provisioned}
-function Remove-AppxPackage {param($Package,[switch]$AllUsers) if(-not $AllUsers){throw 'all users required'};$script:removed+=('installed:'+ $Package);if($script:fail -eq 'remove_installed'){throw 'fixture remove failed'};if($script:removeBundleChildren){$script:installed=@()}}
-function Remove-AppxProvisionedPackage {param($PackageName,[switch]$Online) if(-not $Online){throw 'online required'};$script:removed+=('provisioned:'+ $PackageName);if($script:fail -eq 'remove_provisioned'){throw 'fixture remove failed'}}
+function Remove-AppxPackage {param($Package,[switch]$AllUsers) if(-not $AllUsers){throw 'all users required'};$script:removed+=('installed:'+ $Package);if($script:fail -eq 'remove_installed'){throw 'fixture remove failed'};if($script:removeBundleChildren){$script:installed=@()};if($Package -cnotin $script:stuck){$script:installed=@($script:installed|Where-Object {$_.PackageFullName -cne $Package})}}
+function Remove-AppxProvisionedPackage {param($PackageName,[switch]$Online) if(-not $Online){throw 'online required'};$script:removed+=('provisioned:'+ $PackageName);if($script:fail -eq 'remove_provisioned'){throw 'fixture remove failed'};$script:provisioned=@($script:provisioned|Where-Object {$_.PackageName -cne $PackageName})}
 function Invoke-SetupDebloatNative {throw 'real process forbidden'}
 function Invoke-SetupDebloatOneDrive {throw 'real OneDrive forbidden'}
 function Wait-SetupDebloatRetry {param([int]$Seconds) $script:waits++}
@@ -19,7 +19,7 @@ $script:provisioned=@([pscustomobject]@{DisplayName=$target;PackageName=($target
 $script:removeBundleChildren=$true
 $result=Invoke-SetupDebloatMissingApps -AppIds @($target)
 $script:removeBundleChildren=$false
-Assert ($result.Success -and $script:removed.Count -eq 2 -and ('installed:'+$bundle.PackageFullName) -in $script:removed -and ('provisioned:'+$script:provisioned[0].PackageName) -in $script:removed) 'bundle parent 與 provisioned 精確移除且不碰 Store 或 child'
+Assert ($result.Success -and $script:removed.Count -eq 2 -and ('installed:'+$bundle.PackageFullName) -in $script:removed -and ('provisioned:'+$target+'_1.0.0.0_neutral_~_fixture') -in $script:removed) 'bundle parent 與 provisioned 精確移除且不碰 Store 或 child'
 $script:installed=@();$script:provisioned=@([pscustomobject]@{DisplayName='Microsoft.GamingServices';PackageName='Microsoft.GamingServices_1.0.0.0_neutral_~_fixture'});$script:removed=@()
 $result=Invoke-SetupDebloatMissingApps -AppIds @('Microsoft.GamingServices')
 Assert ($result.Success -and $script:removed.Count -eq 1 -and $script:removed[0] -like 'provisioned:*') '僅 provisioned 仍處理'
@@ -32,9 +32,10 @@ $script:fail='';$script:removed=@();$threw=$false;try{Invoke-SetupDebloatMissing
 $script:installed=@([pscustomobject]@{Name=$target;PackageFullName='Microsoft.WindowsStore_1.0.0.0_x64__fixture';PackageFamilyName=($target+'_fixture');IsBundle=$false});$script:provisioned=@();$script:removed=@()
 $result=Invoke-SetupDebloatMissingApps -AppIds @($target)
 Assert (-not $result.Success -and $script:removed.Count -eq 0) '錯配完整套件身分不移除'
-$script:installed=@((New-Package $target '2.0.0.0' $false),$bundle);$script:provisioned=@();$script:removed=@()
+$script:installed=@((New-Package $target '2.0.0.0' $false),$bundle);$script:provisioned=@();$script:removed=@();$script:stuck=@($bundle.PackageFullName)
 $result=Invoke-SetupDebloatMissingApps -AppIds @($target)
 Assert (-not $result.Success -and $script:removed.Count -eq 1 -and $script:removed[0] -ceq ('installed:'+$bundle.PackageFullName)) '重查仍有 bundle 時不移除 main'
+$script:stuck=@()
 $bad=New-Package $target '1.0.0.0' $false;$bad.PackageFamilyName=$target+'_other';$script:installed=@($bad);$script:removed=@()
 $result=Invoke-SetupDebloatMissingApps -AppIds @($target)
 Assert (-not $result.Success -and $script:removed.Count -eq 0) '發行者與 family 不一致拒絕移除'
@@ -70,7 +71,7 @@ try {
  $script:fail='query_provisioned';$failed=$false;try{Invoke-SetupDebloat -ModuleRoot $module -ReportPath $report|Out-Null}catch{$failed=$true}
  $saved=Get-Content -LiteralPath $report -Raw -Encoding UTF8|ConvertFrom-Json
  Assert ($failed -and -not $saved.Success -and $saved.ReadbackErrors.Count -gt 0 -and $null -eq $saved.ProvisionedRemaining) '預佈建讀回失敗仍寫入失敗結果且不假稱空清單'
- $script:fail='';$script:installed=@([pscustomobject]@{Name=$target;PackageFullName=($target+'_1.0.0.0_x64__fixture');PackageFamilyName=($target+'_fixture');IsBundle=$false;PackageUserInformation=@([pscustomobject]@{InstallState='Installed'})});$failed=$false
+ $script:fail='';$script:stuck=@($target+'_1.0.0.0_x64__fixture');$script:installed=@([pscustomobject]@{Name=$target;PackageFullName=($target+'_1.0.0.0_x64__fixture');PackageFamilyName=($target+'_fixture');IsBundle=$false;PackageUserInformation=@([pscustomobject]@{InstallState='Installed'})});$failed=$false
  try{Invoke-SetupDebloat -ModuleRoot $module -ReportPath $report|Out-Null}catch{$failed=$true}
  $saved=Get-Content -LiteralPath $report -Raw -Encoding UTF8|ConvertFrom-Json
  Assert ($failed -and -not $saved.Success -and $target -in $saved.SelectedRemaining) '移除後仍存在仍失敗'
@@ -79,7 +80,7 @@ try {
  try{Invoke-SetupDebloat -ModuleRoot $module -ReportPath $report -VerifyOnly|Out-Null}catch{$failed=$true}
  $saved=Get-Content -LiteralPath $report -Raw -Encoding UTF8|ConvertFrom-Json
  Assert ($failed -and -not $saved.Success -and $target -in $saved.SelectedRemaining -and $script:nativeCalls -eq $calls -and $script:removed.Count -eq 0) 'VerifyOnly 必須發現只剩 bundle 並拒絕成功'
- $script:installed=@($bundleOnly);$script:removed=@();$script:removeBundleChildren=$false;$failed=$false
+ $script:installed=@($bundleOnly);$script:removed=@();$script:removeBundleChildren=$false;$script:stuck=@($bundleOnly.PackageFullName);$failed=$false
  try{Invoke-SetupDebloat -ModuleRoot $module -ReportPath $report|Out-Null}catch{$failed=$true}
  $saved=Get-Content -LiteralPath $report -Raw -Encoding UTF8|ConvertFrom-Json
  Assert ($failed -and -not $saved.Success -and $target -in $saved.SelectedRemaining -and $target -notin $saved.RemovedApps) '套用後只剩 bundle 仍失敗且不冒稱已移除'
@@ -90,9 +91,9 @@ try {
  if(-not $resolved.Equals($fixture,[StringComparison]::OrdinalIgnoreCase) -or -not $resolved.StartsWith($ownedTemp+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw '拒絕清理非自有 TEMP fixture'}
  Remove-Item -LiteralPath $resolved -Recurse -Force
 }foreach($id in @('Microsoft.Copilot','Microsoft.GamingServices','Microsoft.Edge.GameAssist')){
- $script:installed=@((New-Package $id '1.0.0.0' $false));$script:provisioned=@();$script:removed=@();$script:fail=''
+ $pkg=New-Package $id '1.0.0.0' $false;$script:installed=@($pkg);$script:provisioned=@();$script:removed=@();$script:fail=''
  $result=Invoke-SetupDebloatMissingApps -AppIds @($id)
- Assert ($result.Success -and $script:removed.Count -eq 1 -and $script:removed[0] -ceq ('installed:'+$script:installed[0].PackageFullName)) ('三項目標皆以 provider 完整名稱移除 '+$id)
+ Assert ($result.Success -and $script:removed.Count -eq 1 -and $script:removed[0] -ceq ('installed:'+$pkg.PackageFullName)) ('三項目標皆以 provider 完整名稱移除 '+$id)
 }$first=New-Package 'Microsoft.Copilot' '1.0.0.0' $false
 $second=New-Package 'Microsoft.Copilot' '2.0.0.0' $false
 $first|Add-Member NoteProperty PackageUserInformation @([pscustomobject]@{UserSecurityId='fixture1';InstallState='Installed'},[pscustomobject]@{UserSecurityId='fixture2';InstallState='Installed'})

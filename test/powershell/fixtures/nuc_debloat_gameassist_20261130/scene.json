@@ -17,6 +17,7 @@
     },
     "ProvisionedRemovalMessage": "系統找不到指定的檔案。\r\n"
   },
+  "ManualRerun": {"AdditionalApps": {"Success": true, "Errors": []}, "BeforeAppCount": 84, "AfterAppCount": 84, "SelectedRemaining": ["Microsoft.Edge.GameAssist"], "PrivacySuccess": true, "UpstreamSkipped": "Removal of app 'Microsoft.Edge.GameAssist' is not supported and will be skipped", "RemoveAllUsersReportedSuccess": 4, "InstalledAfterEachRemove": "Installed", "ProvisionedNotFoundEvent": {"Id": 801, "Code": "0x80070002", "Key": "AppxAllUserStore/Applications/Microsoft.Edge.GameAssist_1.0.4019.0_x64__8wekyb3d8bbwe"}, "PackageSource": {"SignatureKind": "Developer", "NonRemovable": false, "Installer": "Edge/Application/158.0.4370.45/edge_game_assist/EdgeGameAssist.msix"}},
   "AfterReboot": {
     "Provisioned": [],
     "Installed": [
