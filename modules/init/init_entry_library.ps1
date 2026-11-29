@@ -198,7 +198,7 @@ try{
  $cleanup='"'+(Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe')+'" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+(Join-Path $stage 'cleanup_oobe.ps1')+'"'
  $regional=Get-InitOobeRegionalSettings
  if($regional.Settings.Count){Write-Host ('重開後的初始設定將沿用目前系統：'+(@($regional.Settings.Keys|ForEach-Object {$_+'='+$regional.Settings[$_]}) -join '；'))}
- foreach($reason in $regional.Skipped){Write-Warning ('答案檔未沿用目前系統值：'+$reason)}
+ foreach($reason in $regional.Skipped){Write-Warning ('未寫入答案檔，初始設定可能仍會詢問：'+$reason)}
  $xml=New-InitAnswerXml -UserName $name -Password $plain -CleanupCommand $cleanup -Marker $marker -Regional $regional.Settings
  $utf8=New-Object Text.UTF8Encoding($false)
  [IO.File]::WriteAllText((Join-Path $stage 'state.json'),(@{Marker=$marker;UserName=$name;PreparedAt=(Get-Date).ToString('o');RegionalSkipped=@($regional.Skipped)}|ConvertTo-Json),$utf8)

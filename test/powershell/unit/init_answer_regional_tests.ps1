@@ -9,7 +9,7 @@ function Assert([bool]$Condition,[string]$Name){[Console]::Out.WriteLine('@@ASSE
 function Lang([string]$Tag,[string[]]$Tips){[pscustomobject]@{LanguageTag=$Tag;InputMethodTips=$Tips}}
 function Sources([hashtable]$Override=@{}){
  $base=@{
-  LanguageList={@((Lang 'fr-FR' @('040C:0000040C')),(Lang 'en-US' @('0409:00000409')))}
+  LanguageList={@((Lang 'en-US' @('0409:00000409')),(Lang 'fr-FR' @('040C:0000040C')))}
   SystemLocale={'ja-JP'}
   UILanguage={'en-US'}
   UserLocale={'en-GB'}
@@ -31,7 +31,7 @@ function Text($A,[string]$Path){$node=$A.Xml.SelectSingleNode($Path,$A.Ns);if($n
 try{
  # 1. 全部值可取得：值來自注入來源（刻意與本機不同的組合），不寫死。
  $r=Get-InitOobeRegionalSettings -Sources (Sources)
- Assert ($r.Settings.InputLocale -ceq '0409:00000409;040C:0000040C') '#502：InputLocale 第一個（預設鍵盤）固定為英文美式鍵盤，即使使用者清單第一個不是它；其他鍵盤保留且不重複'
+ Assert ($r.Settings.InputLocale -ceq '0409:00000409;040C:0000040C') 'InputLocale 依使用者語言清單順序取鍵盤配置 ID，第一個為預設鍵盤'
  Assert ($r.Settings.SystemLocale -ceq 'ja-JP' -and $r.Settings.UILanguage -ceq 'en-US' -and $r.Settings.UserLocale -ceq 'en-GB') 'SystemLocale、UILanguage、UserLocale 取自注入的系統值'
  Assert ($r.Settings.TimeZone -ceq 'Tokyo Standard Time') 'TimeZone 取自注入的系統時區 ID'
  Assert (@($r.Skipped).Count -eq 0) '全部可取得時沒有略過項目'
@@ -52,21 +52,26 @@ try{
 
  # 2. 只有輸入法（IME）設定檔時，改用文件記載的語言標記格式，不臆測鍵盤配置。
  $ime=Get-InitOobeRegionalSettings -Sources (Sources @{LanguageList={@((Lang 'zh-Hant-TW' @('0404:{B115690A-EA02-48D5-A231-E3578D2FDF80}{B2F9C502-1742-11D4-9790-0080C882687E}')),(Lang 'en-US' @('0409:00000409')))}})
- Assert ($ime.Settings.InputLocale -ceq 'en-US;zh-TW') '#502：含 IME 時整串用語言標記，第一個為 en-US（預設輸入設定檔即 0409:00000409 美式鍵盤），中文輸入法保留在後'
+ Assert ($ime.Settings.InputLocale -ceq 'zh-TW;en-US') 'IME 設定檔以其語言 ID 對應的語言標記寫入，整串格式一致'
  Assert (@($ime.Skipped).Count -eq 0) 'IME 情境不算略過'
+
+ # 需求更正（#502 不處理）：InputLocale 沿用使用者清單順序，不把 0409 插到最前面。
+ $zh=Get-InitOobeRegionalSettings -Sources (Sources @{LanguageList={@((Lang 'zh-TW' @('0404:00000404')),(Lang 'fr-FR' @('040C:0000040C')))}})
+ Assert ($zh.Settings.InputLocale -ceq '0404:00000404;040C:0000040C') '使用者清單第一個為中文鍵盤時答案檔第一個也是它，且不插入 0409'
+ $zhIme=Get-InitOobeRegionalSettings -Sources (Sources @{LanguageList={@((Lang 'zh-Hant-TW' @('0404:{B115690A-EA02-48D5-A231-E3578D2FDF80}{B2F9C502-1742-11D4-9790-0080C882687E}')),(Lang 'fr-FR' @('040C:0000040C')))}})
+ Assert ($zhIme.Settings.InputLocale -ceq 'zh-TW;fr-FR') '第一個為中文輸入法時答案檔第一個也是它，且不插入 en-US'
 
  # 3. 無法可靠取得或格式不符時略過該元素並說明，不猜測。
  $bad=Get-InitOobeRegionalSettings -Sources (Sources @{LanguageList={throw 'fixture language failure'};SystemLocale={''};UILanguage={'de-DE'};UserLocale={'bad locale<'};TimeZone={'Mars Standard Time'}})
- foreach($key in @('SystemLocale','UILanguage','UserLocale','TimeZone')){Assert (-not $bad.Settings.Contains($key)) ('無法可靠取得時略過 '+$key)}
- Assert ($bad.Settings.InputLocale -ceq '0409:00000409') '#502：語言清單讀不到時仍只寫入美式鍵盤'
+ foreach($key in @('InputLocale','SystemLocale','UILanguage','UserLocale','TimeZone')){Assert (-not $bad.Settings.Contains($key)) ('無法可靠取得時略過 '+$key)}
  Assert (@($bad.Skipped).Count -eq 5 -and @($bad.Skipped|Where-Object {$_ -notmatch '[一-鿿]'}).Count -eq 0) '每個略過項目都有中文原因'
  Assert (@($bad.Skipped|Where-Object {$_ -match 'UILanguage' -and $_ -match '安裝'}).Count -eq 1) 'UILanguage 不是已安裝語言時說明原因'
  Assert (@($bad.Skipped|Where-Object {$_ -match 'TimeZone'}).Count -eq 1) 'TimeZone 不是系統時區 ID 時說明原因'
  $b=Answer $bad.Settings
- Assert ((@($b.Xml.SelectSingleNode($intl,$b.Ns).ChildNodes|ForEach-Object LocalName) -join ',') -ceq 'InputLocale' -and (Text $b "$intl/u:InputLocale") -ceq '0409:00000409' -and $null -eq $b.Xml.SelectSingleNode("$shell/u:TimeZone",$b.Ns)) '#502：其他項目全部略過時 International-Core 只寫美式鍵盤，不寫 TimeZone'
+ Assert ($null -eq $b.Xml.SelectSingleNode($intl,$b.Ns) -and $null -eq $b.Xml.SelectSingleNode("$shell/u:TimeZone",$b.Ns)) '全部略過時不寫 International-Core 與 TimeZone'
  Assert ((Text $b "$shell/u:OOBE/u:HideEULAPage") -ceq 'true' -and (Text $b "$shell/u:OOBE/u:ProtectYourPC") -ceq '3') 'OOBE 頁面設定不依賴系統讀取結果'
  $unknown=Get-InitOobeRegionalSettings -Sources (Sources @{LanguageList={@(Lang 'en-US' @('0409:not-a-layout'))}})
- Assert ($unknown.Settings.InputLocale -ceq '0409:00000409' -and @($unknown.Skipped|Where-Object {$_ -match 'InputLocale'}).Count -eq 1) '#502：無法辨識的輸入法格式只寫入美式鍵盤並說明原因'
+ Assert (-not $unknown.Settings.Contains('InputLocale') -and @($unknown.Skipped|Where-Object {$_ -match 'InputLocale'}).Count -eq 1) '無法辨識的輸入法格式略過 InputLocale'
  $installedFail=Get-InitOobeRegionalSettings -Sources (Sources @{InstalledUILanguages={throw 'fixture registry failure'}})
  Assert (-not $installedFail.Settings.Contains('UILanguage') -and $installedFail.Settings.SystemLocale -ceq 'ja-JP') '無法確認已安裝語言時只略過 UILanguage'
 
