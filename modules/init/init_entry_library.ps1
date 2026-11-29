@@ -38,6 +38,14 @@ function Get-SetupInitProcessIdentity {
  try{$owner=Invoke-CimMethod -InputObject $Process -MethodName GetOwnerSid -ErrorAction Stop;if(($owner.ReturnValue -is [uint32] -or $owner.ReturnValue -is [int]) -and $owner.ReturnValue -eq 0 -and $owner.Sid){$ownerSelf=([string]$owner.Sid -eq [string]$Identity.Sid);$ownerSystem=([string]$owner.Sid -eq 'S-1-5-18')}}catch{$ownerSelf=$null;$ownerSystem=$null}
  return @{Name=[string]$Process.Name;ProcessId=$Process.ProcessId;ExecutablePath=(Hide-SetupInitUserPath $Process.ExecutablePath);CommandLine=(Hide-SetupInitUserPath $Process.CommandLine);ParentProcessId=$Process.ParentProcessId;ParentName=$parentName;OwnerIsSelf=$ownerSelf;OwnerIsSystem=$ownerSystem}
 }
+# Edge's own installer (#495 device record) is not a Windows Setup blocker only when its path is %ProgramFiles(x86)%\Microsoft\Edge\Application\<numeric version>\Installer\setup.exe and its command line carries --msedge; an unreadable path, command line or root keeps it a blocker.
+function Test-SetupInitEdgeInstallerProcess($Process) {
+ $programRoot=[Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+ $path=[string]$Process.ExecutablePath;$command=[string]$Process.CommandLine
+ if(-not $programRoot -or -not $path -or -not $command -or [string]$Process.Name -ine 'setup.exe'){return $false}
+ $pattern='^'+[regex]::Escape($programRoot.TrimEnd('\'))+'\\Microsoft\\Edge\\Application\\\d+(?:\.\d+)+\\Installer\\setup\.exe$'
+ return ([regex]::IsMatch($path,$pattern,[Text.RegularExpressions.RegexOptions]::IgnoreCase) -and [regex]::IsMatch($command,'(?:^|\s)--msedge(?:\s|$)'))
+}
 function Get-SetupInitPreparationFacts {
  param($Identity)
  try{
@@ -50,9 +58,9 @@ function Get-SetupInitPreparationFacts {
   $profileMatches=($registered -and $nativeProfile -and [IO.Path]::GetFullPath($registered).TrimEnd('\') -ieq [IO.Path]::GetFullPath($nativeProfile).TrimEnd('\'))
   $processes=@(Get-CimInstance Win32_Process -Filter "Name='msoobe.exe' OR Name='CloudExperienceHostBroker.exe' OR Name='CloudExperienceHostApp.exe' OR Name='oobenetworkconnectionflow.exe' OR Name='setup.exe' OR Name='setuphost.exe' OR Name='setupprep.exe' OR Name='sysprep.exe'" -ErrorAction Stop|Where-Object SessionId -eq $Identity.SessionId)
   $oobeNames=[string[]]@($processes|Where-Object {$_.Name -in @('msoobe.exe','CloudExperienceHostBroker.exe','CloudExperienceHostApp.exe','oobenetworkconnectionflow.exe')}|ForEach-Object {[string]$_.Name}|Sort-Object -Unique)
-  $setupNames=[string[]]@($processes|Where-Object {$_.Name -in @('setup.exe','setuphost.exe','setupprep.exe','sysprep.exe')}|ForEach-Object {[string]$_.Name}|Sort-Object -Unique)
+  $setupNames=[string[]]@($processes|Where-Object {$_.Name -in @('setup.exe','setuphost.exe','setupprep.exe','sysprep.exe') -and -not (Test-SetupInitEdgeInstallerProcess $_)}|ForEach-Object {[string]$_.Name}|Sort-Object -Unique)
   $sysprepIds=[int[]]@($processes|Where-Object {$_.Name -eq 'sysprep.exe' -and $null -ne $_.ProcessId}|ForEach-Object {[int]$_.ProcessId}|Where-Object {$_ -gt 0})
-  $setupProcesses=@($processes|Where-Object {$_.Name -in @('setup.exe','setuphost.exe','setupprep.exe','sysprep.exe')}|ForEach-Object {Get-SetupInitProcessIdentity -Process $_ -Identity $Identity})
+  $setupProcesses=@($processes|Where-Object {$_.Name -in @('setup.exe','setuphost.exe','setupprep.exe','sysprep.exe')}|ForEach-Object {$record=Get-SetupInitProcessIdentity -Process $_ -Identity $Identity;$record.EdgeInstaller=[bool](Test-SetupInitEdgeInstallerProcess $_);$record})
   $oobe=$oobeNames.Count -gt 0
   $setupBusy=$setupNames.Count -gt 0
   $localBuiltin=$false
