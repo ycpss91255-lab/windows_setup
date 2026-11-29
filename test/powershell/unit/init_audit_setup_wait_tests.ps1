@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 # 現場重放（#495）：稽核模式 Administrator 桌面同工作階段有暫時的 setup.exe（至少存在 09:39–09:41，09:46 前消失），Init 只重新檢查 6 次（約 30 秒）就拒絕，使用者需等待後重跑。
-# 擷取來源、未知與限制見 fixtures/nuc_scene_audit_setup_transient/readme.md。setup.exe 身分未確認，因此不放寬判斷，只延長有上限的等待並記錄程序身分。
+# 擷取來源、未知與限制見 fixtures/nuc_scene_audit_setup_transient/readme.md。此情境當時身分未確認，因此本檔驗證：除 Edge 安裝程式外（見 init_audit_edge_installer_tests.ps1），其他 setup.exe 不依路徑放行，只延長有上限的等待並記錄程序身分。
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 . (Join-Path $root 'modules/init/init_entry_library.ps1')
@@ -116,4 +116,4 @@ $m=Invoke-Case @((New-Context (& {$f=$observed.Clone();$f.SetupProcessNames=[str
 Assert ($script:closeCalls.Count -eq 0 -and $script:prompts.Count -eq 0 -and $script:writes -eq 0) 'setup.exe 與 sysprep.exe 並存時不關閉任何程序'
 
 if($script:failures.Count){throw ('FAIL '+$script:failures.Count+'：'+($script:failures -join ' | '))}
-[Console]::Out.WriteLine('ALL PASS: Audit-mode setup.exe is not allowed by identity; transient Setup/OOBE blockers get a bounded 5-minute wait with progress; process identity is recorded')
+[Console]::Out.WriteLine('ALL PASS: Audit-mode setup.exe other than the Edge installer is not allowed by identity; transient Setup/OOBE blockers get a bounded 5-minute wait with progress; process identity is recorded')
