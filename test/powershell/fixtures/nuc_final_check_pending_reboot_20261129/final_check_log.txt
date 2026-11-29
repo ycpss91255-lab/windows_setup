@@ -1,0 +1,81 @@
+﻿唯讀重新盤點 33 個已核官方目標；查核日期 2026-11-08
+[1/33] 核對 chipset / DriverFiles/production/Windows10-x64/KabylakeSystem.inf
+UpdateRequired；目前 10.0.26100.1150；目標 10.1.10.5
+[2/33] 核對 chipset / DriverFiles/production/Windows10-x64/SkylakeSystem.inf
+UpdateRequired；目前 10.0.26100.9278；目標 10.1.7.4
+UpdateRequired；目前 10.0.26100.9278；目標 10.1.7.4
+UpdateRequired；目前 10.0.26100.9278；目標 10.1.7.4
+[3/33] 核對 chipset / DriverFiles/production/Windows10-x64/SkylakeSystemGMM.inf
+Unverified；目前 ；目標 10.1.7.4
+[4/33] 核對 chipset / DriverFiles/production/Windows10-x64/SunrisePoint-HSystem.inf
+UpdateRequired；目前 10.0.26100.9278；目標 10.1.6.2
+UpdateRequired；目前 10.0.26100.9278；目標 10.1.6.2
+UpdateRequired；目前 10.0.26100.9278；目標 10.1.6.2
+UpdateRequired；目前 10.0.26100.1150；目標 10.1.6.2
+Unverified；目前 ；目標 10.1.6.2
+UpdateRequired；目前 10.0.26100.9278；目標 10.1.6.2
+UpdateRequired；目前 10.0.26100.9278；目標 10.1.6.2
+Unverified；目前 ；目標 10.1.6.2
+[5/33] 核對 chipset / DriverFiles/production/Windows10-x64/SunrisePoint-HSystemLPSS.inf
+Unverified；目前 30.100.1816.3；目標 10.1.6.2
+Unverified；目前 ；目標 10.1.6.2
+Unverified；目前 30.100.1816.3；目標 10.1.6.2
+Unverified；目前 30.100.1816.3；目標 10.1.6.2
+Unverified；目前 30.100.1816.3；目標 10.1.6.2
+[6/33] 核對 chipset / DriverFiles/production/Windows10-x64/SunrisePoint-HSystemThermal.inf
+Unverified；目前 ；目標 10.1.6.2
+[7/33] 核對 serial_io / SerialIO-WIn10_Win11-30.100.1914.3 (1)/INF/iaLPSS2_GPIO2_SKL.inf
+UpdateRequired；目前 30.100.1816.3；目標 30.100.1914.3
+[8/33] 核對 serial_io / SerialIO-WIn10_Win11-30.100.1914.3 (1)/INF/iaLPSS2_I2C_SKL.inf
+UpdateRequired；目前 30.100.1816.3；目標 30.100.1914.3
+UpdateRequired；目前 30.100.1816.3；目標 30.100.1914.3
+UpdateRequired；目前 30.100.1816.3；目標 30.100.1914.3
+[9/33] 核對 serial_io / SerialIO-WIn10_Win11-30.100.1914.3 (1)/INF/iaLPSS2_SPI_SKL.inf
+Absent；目前 ；目標 30.100.1914.3
+[10/33] 核對 serial_io / SerialIO-WIn10_Win11-30.100.1914.3 (1)/INF/iaLPSS2_UART2_SKL.inf
+Unverified；目前 ；目標 30.100.1914.3
+[11/33] 核對 ucm / TPS659xx.inf
+Unverified；目前 ；目標 1.0.10.3
+[12/33] 核對 radeon_vega_m / Packages/Drivers/Display/WT6A_INF/u0393589.inf
+UpdateRequired；目前 10.0.26100.1；目標 31.0.21001.46001
+[13/33] 核對 radeon_vega_m / Packages/Drivers/Audio/HDMI/WT64A/AtihdWT6.inf
+UpdateRequired；目前 10.0.26100.9278；目標 10.0.1.27
+[14/33] 核對 radeon_vega_m / Packages/Drivers/Display/WT6A_INF/UWPPair/UWPPair.inf
+Unverified；目前 ；目標 31.2310.0.0
+[15/33] 核對 radeon_vega_m / Packages/Drivers/Display/WT6A_INF/AMDOCL/amdocl.inf
+Unverified；目前 ；目標 31.0.21001.46001
+[16/33] 核對 radeon_vega_m / Packages/Drivers/Display/WT6A_INF/AMDWIN/amdwin-u0393589.inf
+Unverified；目前 ；目標 31.0.21001.46001
+[17/33] 核對 radeon_vega_m / Packages/Drivers/Display/WT6A_INF/amdfendr/amdfendr.inf
+Unverified；目前 ；目標 23.10.0.6
+[18/33] 核對 radeon_vega_m / Packages/Drivers/Display/WT6A_INF/amdfdans/AMDFDANS.inf
+Absent；目前 ；目標 1.0.2310.1
+核對延伸INF實際關聯：Packages/Drivers/Display/WT6A_INF/amdwddme.inf
+Current / Active；目前 31.0.21001.46001；目標 31.0.21001.46001
+[19/33] 核對 wifi_8265 / Netwtw06.INF
+UpdateRequired；目前 20.70.3.3；目標 20.70.32.1
+[20/33] 核對 bluetooth_8265 / ibtusb.inf
+UpdateRequired；目前 21.90.0.4；目標 22.200.0.2
+[21/33] 核對 intel_lan / e1d.inf
+UpdateRequired；目前 12.19.1.32；目標 12.19.2.64
+[22/33] 核對 intel_lan / e1r.inf
+UpdateRequired；目前 12.19.1.32；目標 14.1.28.0
+[23/33] 核對 realtek_audio / HDXINTEL.inf
+UpdateRequired；目前 10.0.26100.9278；目標 6.0.9456.1
+[24/33] 核對 mei_software_components / INF/MEI/heci.inf
+UpdateRequired；目前 2013.14.0.1529；目標 2220.3.1.0
+[25/33] 核對 mei_software_components / INF/JHI/DAL.inf
+NewerInstalled；目前 1.44.2023.710；目標 1.41.2021.0121
+[26/33] 核對 mei_software_components / INF/ICLS/iclsClient.inf
+NewerInstalled；目前 1.71.99.0；目標 1.64.1234.0
+[27/33] 核對 mei_software_components / INF/WMIProvider/MEWMIProv.inf
+Unverified；目前 ；目標 2219.3.0.0
+[28/33] 核對 sd_reader / bhtsddr.inf
+UpdateRequired；目前 10.0.26100.8972；目標 2.1.101.10640
+[29/33] 核對 cir / itecir.inf
+Absent；目前 ；目標 5.5.2.1
+Graphics/iigd_dch.inf：NotApplicable；限定的父硬體未枚舉或OS不適用
+Graphics/cui_dch.inf：NotApplicable；限定的父硬體未枚舉或OS不適用
+Graphics/igcc_dch.inf：NotApplicable；限定的父硬體未枚舉或OS不適用
+Graphics/DisplayAudio/10.27/IntcDAud.inf：NotApplicable；限定的父硬體未枚舉或OS不適用
+警告: 最終驅動核對：完整設定後的官方驅動目標尚未全部核對通過。

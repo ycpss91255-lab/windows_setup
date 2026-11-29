@@ -16,7 +16,7 @@ try {
     $AutoLogonPassword=$null
     Write-Progress -Id 1 -Activity 'Windows 一鍵設定' -Status '[1/19] 自動登入完成' -PercentComplete 0
     $auto=Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
-    $stageErrors=@();$failedModules=@();$startResult=$null
+    $stageErrors=@();$failedModules=@();$startResult=$null;$driverStageStartedAt=$null;$driverPendingReboot=@()
     $stageIndex=1
     foreach($stage in @(
         @{Name='停用磁碟分頁檔';File='apply_pagefile_settings.ps1'},
@@ -45,7 +45,7 @@ try {
         $decision=Get-SetupModuleDecision -Module $stage.File -Hardware $hardware
         if($decision.Status -ceq 'Unknown'){$skippedModules+=$decision;$failedModules+=$stage.File;$stageErrors+=($stage.Name+'：未知（Unknown）：'+$decision.Reason);Write-Host ('[未知] '+$stage.Name+'：'+$decision.Reason) -ForegroundColor Red;continue}
         if(-not $decision.Applicable){$skippedModules+=$decision;Write-Host ('[略過] '+$stage.Name+'：'+$decision.Reason) -ForegroundColor Yellow;continue}
-        try { if($stage.File -eq 'install_drivers.ps1'){& (Resolve-NucPath $stage.File) -NonInteractive -DriverPackagePath $DriverPackagePath -ConfirmedBoard $ConfirmedBoard -ConfirmationComputer $ConfirmationComputer}elseif($stage.File -eq 'apply_start_menu_settings.ps1'){$startResult=& (Resolve-NucPath $stage.File) -NonInteractive}else{& (Resolve-NucPath $stage.File)} }
+        try { if($stage.File -eq 'install_drivers.ps1'){$driverStageStartedAt=Get-Date;& (Resolve-NucPath $stage.File) -NonInteractive -DriverPackagePath $DriverPackagePath -ConfirmedBoard $ConfirmedBoard -ConfirmationComputer $ConfirmationComputer}elseif($stage.File -eq 'apply_start_menu_settings.ps1'){$startResult=& (Resolve-NucPath $stage.File) -NonInteractive}else{& (Resolve-NucPath $stage.File)} }
         catch { $failedModules+=$stage.File;$stageErrors+=($stage.Name+'：'+$_.Exception.Message);Write-Warning $stageErrors[-1] }
     }
     $problems=@(Get-PnpDevice -PresentOnly|Where-Object Status -ne 'OK')
@@ -55,12 +55,17 @@ try {
      try{
       $null=Test-SetupDriverPayload -Hardware $hardware -DriverPackagePath $DriverPackagePath
       . (Resolve-NucPath 'verification_library.ps1')
-      $driverSnapshot=Invoke-SetupDriverFreshVerification -DriverPackagePath $DriverPackagePath -VerificationRunId ([guid]::NewGuid().ToString())
+      # 本輪驅動模組已安裝、只待重開生效的目標不判失敗；安裝結果須在本輪驅動階段之後寫出，重開後驗收仍嚴格核對。
+      $pendingArgs=@{}
+      if($driverStageStartedAt){$pendingArgs=@{PendingRebootResultPath=(Join-Path (Split-Path -Parent (Resolve-NucPath 'install_drivers.ps1')) 'driver_logs\driver_result.json');PendingRebootNotBefore=$driverStageStartedAt}}
+      $driverSnapshot=Invoke-SetupDriverFreshVerification -DriverPackagePath $DriverPackagePath -VerificationRunId ([guid]::NewGuid().ToString()) @pendingArgs
       if(-not $driverSnapshot.Success){throw '完整設定後的官方驅動目標尚未全部核對通過。'}
+      $driverPendingReboot=@($driverSnapshot.Targets|Where-Object Status -eq 'PendingReboot'|ForEach-Object {[pscustomobject]@{InfPath=$_.InfPath;InstanceId=$_.InstanceId;CurrentVersion=$_.CurrentVersion;InventoryVersion=$_.InventoryVersion;TargetVersion=$_.TargetVersion}})
+      if($driverPendingReboot.Count){Write-Host ('最終驅動核對：'+$driverPendingReboot.Count+' 列已安裝並讀回目標版本，系統盤點仍為重開機前狀態；待重開機生效，重開後自動驗收會再嚴格核對。') -ForegroundColor Yellow}
      }catch{$failedModules+='install_drivers.ps1';$stageErrors+=('最終驅動核對：'+$_.Exception.Message);Write-Warning $stageErrors[-1]}
     }
     $pendingModules=@(if($startResult -and -not $startResult.Success){[pscustomobject]@{Module='apply_start_menu_settings.ps1';Status=$startResult.Status}})
-    $summary=[ordered]@{Success=($stageErrors.Count -eq 0 -and $problems.Count -eq 0 -and $pendingModules.Count -eq 0);PendingModules=$pendingModules;Computer=$env:COMPUTERNAME;CompletedAt=(Get-Date).ToString('o');AutoLogonUser=$auto.DefaultUserName;AutoLogonEnabled=($auto.AutoAdminLogon -eq '1');RequiresNextSignIn=$true;ProblemDeviceCount=$problems.Count;StageErrors=$stageErrors;FailedModules=$failedModules;HardwareProfile=$hardware;DriverChoice=$DriverChoice.Record;SkippedModules=$skippedModules;UserSID=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;RebootRequired=((Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'))}
+    $summary=[ordered]@{Success=($stageErrors.Count -eq 0 -and $problems.Count -eq 0 -and $pendingModules.Count -eq 0);PendingModules=$pendingModules;Computer=$env:COMPUTERNAME;CompletedAt=(Get-Date).ToString('o');AutoLogonUser=$auto.DefaultUserName;AutoLogonEnabled=($auto.AutoAdminLogon -eq '1');RequiresNextSignIn=$true;ProblemDeviceCount=$problems.Count;StageErrors=$stageErrors;FailedModules=$failedModules;HardwareProfile=$hardware;DriverChoice=$DriverChoice.Record;SkippedModules=$skippedModules;UserSID=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;DriverPendingReboot=@($driverPendingReboot);RebootRequired=((Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'))}
     $summary|ConvertTo-Json -Depth 5|Set-Content (Resolve-NucPath 'Setup-Result.json') -Encoding UTF8
     try{
         $startResult=Complete-StartPinsPending -Result $startResult -StageErrors $stageErrors -ProblemCount $problems.Count -NonInteractive:$NonInteractive -Apply {param([switch]$ApplyPolicy) & (Resolve-NucPath 'apply_start_menu_settings.ps1') -ApplyPolicy:$ApplyPolicy}

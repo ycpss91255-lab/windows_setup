@@ -20,9 +20,10 @@ Copy-Item -LiteralPath (Join-Path $root 'modules/start_menu/start_pins_policy_li
 Copy-Item -LiteralPath (Join-Path $root 'modules/start_menu/start_pins_asset_library.ps1') -Destination $fixture
 [IO.File]::WriteAllText((Join-Path $fixture 'verification_library.ps1'),@'
 function Invoke-SetupDriverFreshVerification {
- param($DriverPackagePath,$VerificationRunId)
+ param($DriverPackagePath,$VerificationRunId,$PendingRebootResultPath,$PendingRebootNotBefore)
  $global:configurationFixture.Calls.Add('driver_final_snapshot')
- [pscustomobject]@{Success=$true;VerificationRunId=$VerificationRunId}
+ $global:configurationFixture.Pending=@{Path=$PendingRebootResultPath;NotBefore=$PendingRebootNotBefore}
+ [pscustomobject]@{Success=$true;VerificationRunId=$VerificationRunId;Targets=@([pscustomobject]@{InfPath='fixture.inf';InstanceId='PCI\FIXTURE';Status='PendingReboot';CurrentVersion='2.0';InventoryVersion='1.0';TargetVersion='2.0'},[pscustomobject]@{InfPath='other.inf';InstanceId='PCI\OTHER';Status='Current';CurrentVersion='1.0';TargetVersion='1.0'})}
 }
 '@,[Text.UTF8Encoding]::new($true))
 function Test-SetupDriverPayload {param($Hardware,$DriverPackagePath)}
@@ -48,6 +49,11 @@ try{
   if($mode -eq 'skip'){Assert ($r.SkippedModules.Count -eq 1 -and -not $global:configurationFixture.Calls.Contains('install_drivers.ps1')) '不適用模組不執行'}else{Assert ($global:configurationFixture.Driver.Path -eq 'fixture drivers' -and $global:configurationFixture.Driver.Board -eq 'NUC8i7HVB' -and $global:configurationFixture.Driver.NonInteractive) '驅動參數完整傳遞'}
   if($mode -eq 'success'){$calls=@($global:configurationFixture.Calls);Assert ($calls.IndexOf('install_windows_updates.ps1') -lt $calls.IndexOf('install_drivers.ps1') -and $calls.IndexOf('install_drivers.ps1') -lt $calls.IndexOf('apply_amd_privacy_settings.ps1') -and $calls.IndexOf('install_drivers.ps1') -lt $calls.IndexOf('apply_display_settings.ps1') -and $calls.IndexOf('install_drivers.ps1') -lt $calls.IndexOf('apply_theme_settings.ps1') -and $calls[4] -eq 'apply_ssh_settings.ps1') '真主流程 SSH第四階段且更新先於驅動與畫面設定'}
   if($mode -eq 'success'){$calls=@($global:configurationFixture.Calls);Assert ($calls.IndexOf('driver_final_snapshot') -gt $calls.IndexOf('apply_theme_settings.ps1')) '初次完整流程最後重新讀回已選驅動，不沿用安裝階段結果'}
+  if($mode -eq 'success'){
+   $pending=$global:configurationFixture.Pending
+   Assert ([string]$pending.Path -like '*\driver_logs\driver_result.json' -and (Split-Path -Parent (Split-Path -Parent $pending.Path)) -eq $fixture -and $pending.NotBefore -is [datetime] -and $pending.NotBefore -le (Get-Date)) '重開前最終核對只帶本輪驅動階段開始後的驅動模組安裝結果'
+   Assert ($r.Success -and @($r.DriverPendingReboot).Count -eq 1 -and $r.DriverPendingReboot[0].InfPath -eq 'fixture.inf' -and $r.DriverPendingReboot[0].InventoryVersion -eq '1.0') '待重開生效的驅動列不判失敗，並逐列寫入 Setup-Result.json'
+  }
   $progress=Get-Content -LiteralPath (Join-Path $fixture 'Setup-Progress.json') -Raw|ConvertFrom-Json
   Assert ($progress.Step -eq 19 -and $progress.Total -eq 19) '19 階段進度保存'
  }

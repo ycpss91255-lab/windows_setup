@@ -1,8 +1,10 @@
 ﻿#Requires -Version 5.1
 function Invoke-SetupDriverFreshVerification {
- param([Parameter(Mandatory=$true)][string]$DriverPackagePath,[Parameter(Mandatory=$true)][string]$VerificationRunId,[switch]$InstalledStateOnly)
+ param([Parameter(Mandatory=$true)][string]$DriverPackagePath,[Parameter(Mandatory=$true)][string]$VerificationRunId,[switch]$InstalledStateOnly,[string]$PendingRebootResultPath,[datetime]$PendingRebootNotBefore=[datetime]::MaxValue)
  . (Resolve-NucPath 'driver_installation_library.ps1')
- $results=@(Invoke-SetupDriverVerification -DriverRoot $DriverPackagePath -VerificationRunId $VerificationRunId -InstalledStateOnly:$InstalledStateOnly)
+ # 只有完整設定的重開前最終核對會傳入本輪安裝結果；重開後驗收與唯讀驗證不傳，維持嚴格判定。
+ $pending=@(if($PendingRebootResultPath){Get-SetupDriverPendingRebootIds -ResultPath $PendingRebootResultPath -NotBefore $PendingRebootNotBefore})
+ $results=@(Invoke-SetupDriverVerification -DriverRoot $DriverPackagePath -VerificationRunId $VerificationRunId -InstalledStateOnly:$InstalledStateOnly -PendingRebootInstanceIds $pending)
  if($results.Count -ne 1 -or $results[0].Success -isnot [bool] -or $results[0].VerificationRunId -cne $VerificationRunId -or $results[0].Computer -cne [Environment]::MachineName -or $results[0].UserSID -cne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value){throw '驅動結果不是本輪、同機、同帳號的可信結果。'}
  return $results[0]
 }
