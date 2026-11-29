@@ -1,5 +1,5 @@
 ﻿#Requires -Version 5.1
-# 現場重放（#495）：稽核模式 Administrator 桌面同工作階段常駐 setup.exe，Init 重新檢查 6 次後仍一律拒絕。擷取來源、未知與限制見 fixtures/nuc_scene_audit_setup_resident/readme.md。
+# 現場重放（#495）：稽核模式 Administrator 桌面同工作階段有 setup.exe（非常駐，約 5 分鐘內消失；非 windeploy 啟動者），Init 重新檢查 6 次後仍拒絕。擷取來源、未知與限制見 fixtures/nuc_scene_audit_setup_resident/readme.md。
 # setup.exe 的路徑與命令列尚未實機確認（Confirmed=false）；本測試只把「稽核模式預期的 Windows 安裝主程序」視為可接受，其餘 setup.exe 仍拒絕。
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))

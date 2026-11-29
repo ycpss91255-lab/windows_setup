@@ -19,8 +19,8 @@ function Get-InitRoute {
  if($ImageState -eq 'IMAGE_STATE_COMPLETE' -and $DesktopOwned){return 'DesktopReady'}
  return 'RejectUnknownSetupState'
 }
-# Audit mode keeps Windows Setup running in the Administrator session (#495). windeploy.exe starts it as
-# %windir%\System32\oobe\setup.exe without arguments; any other path, argument or extra Setup process is rejected.
+# #495: a same-session setup.exe blocked Init in Audit mode. Its path, arguments and parent are NOT yet confirmed on a device
+# (the windeploy.exe-launched oobe\setup.exe had already exited before the Audit boot); only this exact identity is accepted.
 function Test-InitAuditSetupHostProcess {
  param($Process,[string]$WindowsDirectory)
  if($null -eq $Process -or [string]::IsNullOrWhiteSpace($WindowsDirectory)){return $false}

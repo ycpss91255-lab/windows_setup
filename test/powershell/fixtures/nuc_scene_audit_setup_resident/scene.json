@@ -20,16 +20,35 @@
   "OobeComplete": false,
   "OobeProcessInSession": false,
   "SetupProcessInSession": true,
-  "SetupProcessNames": ["setup.exe"],
+  "SetupProcessNames": [
+   "setup.exe"
+  ],
   "OobeProcessNames": [],
   "SysprepProcessIds": [],
-  "ProfileMatches": true
+  "ProfileMatches": true,
+  "OobeInProgress": 1,
+  "SetupInProgress": 0
  },
- "ObservedSessionProcesses": ["explorer.exe", "setup.exe"],
+ "ObservedSessionProcesses": [
+  "explorer.exe",
+  "setup.exe"
+ ],
  "AssumedSetupProcess": {
   "Confirmed": false,
-  "Source": "windeploy.exe 內嵌字串 %windir%\\system32\\oobe\\setup.exe（無參數）",
+  "Source": "假設，未經現場確認。UnattendGC 紀錄中 windeploy.exe 啟動的 %windir%\\system32\\oobe\\setup.exe 已在稽核模式開機前結束（exit 0x0），稽核開機未記錄任何 setup.exe 啟動；現場程序的路徑、命令列與父程序未知",
   "RelativeExecutablePath": "System32\\oobe\\setup.exe",
   "Arguments": ""
- }
+ },
+ "RejectRecords": [
+  "init_reject_20261129T013940329Z.json",
+  "init_reject_20261129T014044989Z.json"
+ ],
+ "ObservedTimeline": [
+  "09:32:21 windeploy.exe 啟動 C:\\WINDOWS\\system32\\oobe\\setup.exe",
+  "09:33:48 該 setup.exe 結束，exit 0x0；隨後重開機",
+  "09:35:17 稽核開機：windeploy.exe 啟動 audit.exe /system",
+  "09:35:24 audit.exe /user 啟動 sysprep.exe /reboot",
+  "09:39:40、09:40:44 Init 兩次拒絕，同工作階段有 setup.exe、無 sysprep.exe",
+  "09:46:20 Sysprep 開始（Init 已通過），09:49:20 oobeSystem 以本工具 answer file 建立帳號"
+ ]
 }
