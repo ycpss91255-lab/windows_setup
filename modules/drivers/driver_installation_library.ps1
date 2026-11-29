@@ -1,8 +1,21 @@
 ﻿#Requires -Version 5.1
 . (Join-Path $PSScriptRoot 'driver_archive_library.ps1')
 . (Join-Path $PSScriptRoot 'driver_plan_library.ps1')
+function Get-SetupDriverPendingRebootIds {
+ # 重開前最終核對：只採信本輪驅動階段之後、同一臺電腦寫出且回報需重開機的安裝結果；
+ # 逐裝置只取驅動模組已以即時屬性讀回目標版本（Updated／Current／NewerInstalled）的執行個體。其餘一律回傳空清單。
+ param([string]$ResultPath,[Parameter(Mandatory=$true)][datetime]$NotBefore)
+ if(-not $ResultPath -or -not (Test-Path -LiteralPath $ResultPath -PathType Leaf)){return @()}
+ try{$install=Get-Content -LiteralPath $ResultPath -Raw -Encoding UTF8|ConvertFrom-Json}catch{return @()}
+ if(-not $install -or $install.RebootRequired -isnot [bool] -or -not $install.RebootRequired -or [string]$install.Computer -cne [Environment]::MachineName){return @()}
+ $completed=[datetimeoffset]::MinValue
+ if($install.CompletedAt -is [datetime]){$completed=[datetimeoffset]$install.CompletedAt}
+ elseif(-not [datetimeoffset]::TryParse([string]$install.CompletedAt,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::None,[ref]$completed)){return @()}
+ if($completed.UtcDateTime -lt $NotBefore.ToUniversalTime()){return @()}
+ @($install.Targets|Where-Object {$_.InstanceId -and [string]$_.Status -cin @('Updated','Current','NewerInstalled')}|ForEach-Object {[string]$_.InstanceId}|Select-Object -Unique)
+}
 function Invoke-SetupDriverVerification {
- param([Parameter(Mandatory=$true)][string]$DriverRoot,[string]$VerificationRunId=([guid]::NewGuid().ToString()),[switch]$InstalledStateOnly)
+ param([Parameter(Mandatory=$true)][string]$DriverRoot,[string]$VerificationRunId=([guid]::NewGuid().ToString()),[switch]$InstalledStateOnly,[string[]]$PendingRebootInstanceIds=@())
  $parsed=[guid]::Empty;if(-not [guid]::TryParse($VerificationRunId,[ref]$parsed)){throw '驅動驗證需要合法本輪識別。'}
  $raw=Get-Content -LiteralPath (Join-Path $DriverRoot 'manifest.json') -Raw -Encoding UTF8|ConvertFrom-Json
  if($raw.SchemaVersion -ne 2){throw '舊版驅動包沒有已核官方目標；請取得新版獨立包再驗證。'}
@@ -15,6 +28,10 @@ function Invoke-SetupDriverVerification {
  $allTargets=@($entries|ForEach-Object Drivers)
  Write-Host ('唯讀重新盤點 '+$allTargets.Count+' 個已核官方目標；查核日期 '+$auditedAt) -ForegroundColor Cyan
  $devices=@(Get-SetupDriverDeviceInventory -Targets $allTargets)
+ # 重開前最終核對：本輪已安裝的裝置另以 DEVPKEY 即時屬性計畫一次；系統盤點仍是重開前狀態而即時屬性已是目標版本者，標為待重開生效。
+ $pendingIds=@($PendingRebootInstanceIds|Where-Object {$_})
+ $liveDevices=@()
+ if($pendingIds.Count){$liveDevices=@($devices|ForEach-Object {$overlay=$null;if([string]$_.InstanceId -in $pendingIds){$overlay=Get-SetupDriverLiveOverlay -Device $_};if($overlay){$overlay}else{$_}})}
  $build=[int](Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).BuildNumber
  $results=@();$step=0
  foreach($entry in $entries){
@@ -27,7 +44,21 @@ function Invoke-SetupDriverVerification {
    $parentPlans=@(Get-SetupDriverTargetPlan -Target $parent -Devices $devices -Build $build -Architecture amd64)
    if(@($parentPlans|Where-Object Status -notin @('Absent','NotApplicable')).Count){foreach($plan in $plans){if($plan.Status -eq 'Absent'){$plan.Status='Unverified';$plan.Reason='父裝置存在但必需子元件未枚舉'}}}
   }
-  foreach($plan in $plans){Write-Host ($plan.Status+'；目前 '+$plan.CurrentVersion+'；目標 '+$plan.TargetVersion)}
+  if($pendingIds.Count){
+   $livePlans=$null
+   foreach($plan in $plans){
+    if($plan.Status -in @('Current','NewerInstalled','Absent','NotApplicable') -or -not $plan.InstanceId -or [string]$plan.InstanceId -notin $pendingIds){continue}
+    if($null -eq $livePlans){$livePlans=@(Get-SetupDriverTargetPlan -Target $target -Devices $liveDevices -Build $build -Architecture amd64 -OwnerTargets $allTargets)}
+    $live=@($livePlans|Where-Object {[string]$_.InstanceId -eq [string]$plan.InstanceId})
+    if($live.Count -eq 1 -and $live[0].Status -in @('Current','NewerInstalled')){
+     Add-Member -InputObject $plan -NotePropertyName InventoryStatus -NotePropertyValue ([string]$plan.Status) -Force
+     Add-Member -InputObject $plan -NotePropertyName InventoryVersion -NotePropertyValue ([string]$plan.CurrentVersion) -Force
+     $plan.Status='PendingReboot';$plan.CurrentVersion=[string]$live[0].CurrentVersion
+     $plan.Reason='本輪已安裝並以即時屬性讀回目標版本；系統驅動盤點仍為重開機前狀態，待重開機生效後由重開後驗收確認'
+    }
+   }
+  }
+  foreach($plan in $plans){$note=if($plan.Status -eq 'PendingReboot'){'；系統盤點仍為 '+$plan.InventoryStatus+' '+$plan.InventoryVersion}else{''};Write-Host ($plan.Status+'；目前 '+$plan.CurrentVersion+'；目標 '+$plan.TargetVersion+$note)}
   $results+=$plans
   }
   foreach($extension in @($entry.Extensions|Where-Object {$_})){
@@ -41,9 +72,10 @@ function Invoke-SetupDriverVerification {
    }catch{$results+=[pscustomobject]@{InfPath=$extension.InfPath;Status='Unverified';Association='Unknown';Reason=$_.Exception.Message}}
   }
  }
- $failures=@($results|Where-Object Status -notin @('Current','NewerInstalled','Absent','NotApplicable'))
+ $failures=@($results|Where-Object Status -notin @('Current','NewerInstalled','Absent','NotApplicable','PendingReboot'))
+ $pendingReboot=@($results|Where-Object Status -eq 'PendingReboot').Count
  $matched=@($results|Where-Object InstanceId).Count
- [pscustomobject]@{Success=($failures.Count -eq 0 -and $matched -gt 0);VerificationRunId=$VerificationRunId;Computer=[Environment]::MachineName;UserSID=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;CheckedAt=(Get-Date).ToString('o');OfficialCheckedAt=$auditedAt;Targets=@($results);MatchedDeviceCount=$matched;FailureCount=$failures.Count}
+ [pscustomobject]@{Success=($failures.Count -eq 0 -and $matched -gt 0);VerificationRunId=$VerificationRunId;Computer=[Environment]::MachineName;UserSID=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;CheckedAt=(Get-Date).ToString('o');OfficialCheckedAt=$auditedAt;Targets=@($results);MatchedDeviceCount=$matched;FailureCount=$failures.Count;PendingRebootCount=$pendingReboot}
 }
 function Invoke-SetupLegacyDriverPackages {
  param([object[]]$Entries,[string]$DriverRoot,[string]$LogDirectory,[string]$Stamp)
