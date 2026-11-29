@@ -13,11 +13,12 @@ Assert (-not(SamePath 'sample.ps1' (Join-Path $core 'sample.ps1'))) 'relative fi
 $legacy=Join-Path $core 'configure_nuc.ps1';$canonical=Join-Path $core 'configure_setup.ps1'
 Copy-Item -LiteralPath (Join-Path $root 'core/configure_nuc.ps1') -Destination $legacy
 if(Test-Path -LiteralPath (Join-Path $root 'core/configure_setup.ps1')){Copy-Item -LiteralPath (Join-Path $root 'core/configure_setup.ps1') -Destination $canonical}
+if(Test-Path -LiteralPath (Join-Path $root 'core/autologon_preflight_library.ps1')){Copy-Item -LiteralPath (Join-Path $root 'core/autologon_preflight_library.ps1') -Destination $core}
 Assert (Test-Path -LiteralPath $canonical -PathType Leaf) 'canonical configure entry exists'
 [IO.File]::WriteAllText((Join-Path $core 'entry_os_boundary.ps1'),@'
 function Get-SetupEntryIdentity {[IO.File]::WriteAllText((Join-Path $env:FIXTURE_LOG 'identity.txt'),'called');'fixture-sid'}
 function Test-SetupEntryAdministrator {$env:FIXTURE_ADMIN -eq 'true'}
-function Start-SetupEntryElevated {param($Command) [IO.File]::WriteAllText((Join-Path $env:FIXTURE_LOG 'elevation.txt'),$Command)}
+function Start-SetupEntryElevated {param($Command) if($env:FIXTURE_ELEVATION_FAIL -eq 'true'){throw 'fixture elevation declined'};[IO.File]::WriteAllText((Join-Path $env:FIXTURE_LOG 'elevation.txt'),$Command)}
 '@,$utf)
 [IO.File]::WriteAllText((Join-Path $core 'paths.ps1'),@'
 $script:NucPackageRoot=Split-Path $PSScriptRoot -Parent
@@ -80,20 +81,29 @@ function global:Restart-Computer {throw 'blocked reboot'}
 function global:Add-WindowsCapability {throw 'blocked capability'}
 $arguments=@{UserName=$User;AutoLogonPassword='fixture-secret';ExpectedUserSID=$Sid;ConfirmedBoard=$Board;ConfirmationComputer=$Computer;NonInteractive=$NonInteractive}
 if(-not $OmitDriver){$arguments.DriverPackagePath=$env:FIXTURE_DRIVER}
+if($env:FIXTURE_HANDOFF){$arguments.AutoLogonCredentialPath=$env:FIXTURE_HANDOFF}
 & $Entry @arguments
 '@,$utf)
-$oldTemp=$env:TEMP;$oldTmp=$env:TMP;$oldProgram=$env:ProgramData;$oldLog=$env:FIXTURE_LOG;$oldAdmin=$env:FIXTURE_ADMIN;$oldFail=$env:FIXTURE_FAIL;$oldDriver=$env:FIXTURE_DRIVER
+# 重播提權命令時沿用同一組防護替身，只換成提權後的管理員狀態。
+$replay=Join-Path $fixture 'replay.ps1'
+$guards=@([IO.File]::ReadAllText($wrapper) -split "`r?`n"|Where-Object {$_ -like 'function global:*'}) -join "`n"
+[IO.File]::WriteAllText($replay,("param(`$CommandFile)`n`$ErrorActionPreference='Stop'`n"+$guards+"`n& ([scriptblock]::Create([IO.File]::ReadAllText(`$CommandFile)))`n"),$utf)
+function Get-FixtureHandoff {@(Get-ChildItem -LiteralPath $fixture -Filter 'windows_setup_autologon_*.dat' -File)}
+$oldTemp=$env:TEMP;$oldTmp=$env:TMP;$oldProgram=$env:ProgramData;$oldLog=$env:FIXTURE_LOG;$oldAdmin=$env:FIXTURE_ADMIN;$oldFail=$env:FIXTURE_FAIL;$oldDriver=$env:FIXTURE_DRIVER;$oldElevationFail=$env:FIXTURE_ELEVATION_FAIL
 try{
  $env:TEMP=$fixture;$env:TMP=$fixture;$env:ProgramData=$program;$env:FIXTURE_LOG=$logs
  foreach($entry in @($canonical,$legacy)){
-  foreach($case in @('admin','sid','elevation','prereq','configuration','user_mismatch','driver_empty','driver_omitted','no_completion')){
+  foreach($case in @('admin','sid','elevation','prereq','configuration','user_mismatch','driver_empty','driver_omitted','no_completion','elevation_declined')){
    foreach($file in @('events.txt','elevation.txt','configuration.json','identity.txt')){$target=Join-Path $logs $file;if(Test-Path -LiteralPath $target){[IO.File]::Delete($target)}}
-   $env:FIXTURE_ADMIN=if($case -eq 'elevation'){'false'}else{'true'};$env:FIXTURE_FAIL=if($case -in @('prereq','configuration')){$case}else{''};$env:FIXTURE_SKIP_COMPLETION=if($case -eq 'no_completion'){'true'}else{''}
+   $env:FIXTURE_ADMIN=if($case -in @('elevation','elevation_declined')){'false'}else{'true'};$env:FIXTURE_ELEVATION_FAIL=if($case -eq 'elevation_declined'){'true'}else{''};$env:FIXTURE_FAIL=if($case -in @('prereq','configuration')){$case}else{''};$env:FIXTURE_SKIP_COMPLETION=if($case -eq 'no_completion'){'true'}else{''}
    $sid=if($case -eq 'sid'){'other-sid'}else{'fixture-sid'};$driver=Join-Path $fixture "driver ' 中文";$output=Join-Path $logs 'child.log'
    $user=if($case -eq 'user_mismatch'){$env:USERNAME+'_other'}else{$env:USERNAME};if($case -in @('driver_empty','driver_omitted')){$driver=''}
    $env:FIXTURE_DRIVER=$driver;$arguments=@('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$wrapper,'-Entry',$entry,'-Sid',$sid,'-Board','board','-Computer','computer','-User',$user,'-NonInteractive');if($case -eq 'driver_omitted'){$arguments+='-OmitDriver'}
    $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe';$priorPreference=$ErrorActionPreference;$ErrorActionPreference='Continue'
+   # 換成另一個帳號提權時，交接檔位於原使用者的暫存資料夾，而不是提權後程序的 TEMP。
+   $env:FIXTURE_HANDOFF='';if($case -eq 'sid' -and $entry -eq $canonical){$otherTemp=Join-Path $fixture 'original_user_temp';[void][IO.Directory]::CreateDirectory($otherTemp);$env:FIXTURE_HANDOFF=Join-Path $otherTemp ('windows_setup_autologon_'+[guid]::NewGuid().ToString('N')+'.dat');[IO.File]::WriteAllText($env:FIXTURE_HANDOFF,'fixture-dpapi')}
    try{& $powershell @arguments *> $output;$exit=$LASTEXITCODE}finally{$ErrorActionPreference=$priorPreference}
+   if($env:FIXTURE_HANDOFF){Assert (-not [IO.File]::Exists($env:FIXTURE_HANDOFF)) '提權後帳號改變時刪除原使用者暫存資料夾的交接檔';$env:FIXTURE_HANDOFF=''}
    $events=Join-Path $logs 'events.txt';$capture=Join-Path $logs 'elevation.txt';$data=Join-Path $logs 'configuration.json';$childText=Get-Content -LiteralPath $output -Raw
    if($case -eq 'sid'){Assert ($exit -ne 0 -and (Test-Path (Join-Path $logs 'identity.txt')) -and $childText.Contains('提權後帳號已改變') -and -not(Test-Path $events) -and -not(Test-Path $capture) -and -not(Test-Path $data)) 'wrong SID stops before fixture effects';continue}
    if($case -eq 'elevation'){
@@ -102,9 +112,18 @@ try{
     Assert ($errors.Count -eq 0 -and $statements.Count -eq 1 -and $statements[0] -is [Management.Automation.Language.PipelineAst] -and $statements[0].PipelineElements.Count -eq 1) 'captured elevation is one command'
     $cmd=$statements[0].PipelineElements[0];Assert ($cmd -is [Management.Automation.Language.CommandAst] -and $cmd.InvocationOperator -eq 'Ampersand' -and $cmd.Redirections.Count -eq 0) 'captured elevation uses literal invocation without redirection'
     $parts=@($cmd.CommandElements);Assert ($parts[0] -is [Management.Automation.Language.StringConstantExpressionAst] -and (SamePath $parts[0].Value $canonical) -and -not(SamePath $parts[0].Value (Join-Path $core 'other.ps1'))) 'captured target is only canonical fixture entry'
-    $values=@{};for($i=1;$i -lt $parts.Count;$i++){if($parts[$i] -isnot [Management.Automation.Language.CommandParameterAst] -or $parts[$i].Argument){throw 'unexpected captured argument'};$key=$parts[$i].ParameterName;if($key -notin @('ExpectedUserSID','DriverPackagePath','ConfirmedBoard','ConfirmationComputer','NonInteractive') -or $values.ContainsKey($key)){throw 'unexpected captured parameter'};if($i+1 -lt $parts.Count -and $parts[$i+1] -is [Management.Automation.Language.StringConstantExpressionAst]){$i++;$values[$key]=$parts[$i].Value}else{$values[$key]=$true}}
-    Assert ($values.ExpectedUserSID -ceq 'fixture-sid' -and (SamePath $values.DriverPackagePath $driver) -and $values.ConfirmedBoard -ceq 'board' -and $values.ConfirmationComputer -ceq 'computer' -and $values.NonInteractive -and -not $values.ContainsKey('UserName') -and -not $values.ContainsKey('AutoLogonPassword')) 'captured literal flags preserve original elevation contract';continue
+    $values=@{};for($i=1;$i -lt $parts.Count;$i++){if($parts[$i] -isnot [Management.Automation.Language.CommandParameterAst] -or $parts[$i].Argument){throw 'unexpected captured argument'};$key=$parts[$i].ParameterName;if($key -notin @('ExpectedUserSID','DriverPackagePath','ConfirmedBoard','ConfirmationComputer','AutoLogonCredentialPath','NonInteractive') -or $values.ContainsKey($key)){throw 'unexpected captured parameter'};if($i+1 -lt $parts.Count -and $parts[$i+1] -is [Management.Automation.Language.StringConstantExpressionAst]){$i++;$values[$key]=$parts[$i].Value}else{$values[$key]=$true}}
+    Assert ($values.ExpectedUserSID -ceq 'fixture-sid' -and (SamePath $values.DriverPackagePath $driver) -and $values.ConfirmedBoard -ceq 'board' -and $values.ConfirmationComputer -ceq 'computer' -and $values.NonInteractive -and -not $values.ContainsKey('UserName') -and -not $values.ContainsKey('AutoLogonPassword')) 'captured literal flags preserve original elevation contract'
+    Assert (-not ([IO.File]::ReadAllText($capture).Contains('fixture-secret'))) '提權命令不含明文自動登入密碼'
+    $handoff=[string]$values.AutoLogonCredentialPath
+    Assert ($handoff -and [IO.File]::Exists($handoff) -and [string]::Equals([IO.Path]::GetDirectoryName($handoff),$fixture,[StringComparison]::OrdinalIgnoreCase) -and -not ([IO.File]::ReadAllText($handoff).Contains('fixture-secret'))) '提權前輸入的密碼只以目前使用者暫存資料夾的 DPAPI 交接檔跨過提權'
+    foreach($file in @('events.txt','configuration.json')){$target=Join-Path $logs $file;if(Test-Path -LiteralPath $target){[IO.File]::Delete($target)}}
+    $env:FIXTURE_ADMIN='true';$priorPreference=$ErrorActionPreference;$ErrorActionPreference='Continue'
+    try{& $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $replay -CommandFile $capture *> $output;$exit=$LASTEXITCODE}finally{$ErrorActionPreference=$priorPreference}
+    $result=if(Test-Path -LiteralPath $data){Get-Content -LiteralPath $data -Raw|ConvertFrom-Json}else{$null}
+    Assert ($exit -eq 0 -and $result -and $result.PasswordMatches -and (Get-FixtureHandoff).Count -eq 0) '提權後的設定取得同一密碼且交接檔已刪除';continue
    }
+   if($case -eq 'elevation_declined'){Assert ($exit -ne 0 -and $childText.Contains('fixture elevation declined') -and -not(Test-Path $data) -and (Get-FixtureHandoff).Count -eq 0) '拒絕提權時刪除密碼交接檔';continue}
    if($case -in @('prereq','configuration')){
     Assert ($exit -ne 0 -and $childText.Contains('fixture '+$case+' failure') -and -not(Test-Path $data)) ('fixture failure propagates '+$case)
     $failedOrder=@(Get-Content -LiteralPath $events) -join ','
@@ -130,6 +149,7 @@ try{
  $startFixture=Join-Path $fixture 'start';[void][IO.Directory]::CreateDirectory($startFixture)
  Copy-Item -LiteralPath (Join-Path $root 'core/start_windows.ps1') -Destination $startFixture
  Copy-Item -LiteralPath (Join-Path $root 'core/network_preflight_library.ps1') -Destination $startFixture
+ Copy-Item -LiteralPath (Join-Path $root 'core/autologon_preflight_library.ps1') -Destination $startFixture
  [IO.File]::WriteAllText((Join-Path $startFixture 'hardware.ps1'),@'
 function Test-SetupInteractiveHost {$false}
 function Select-SetupDriverRequest {param($PackageRoot,$DriverPackagePath,$PathSpecified,$ConfirmedBoard,$ConfirmationComputer,$Interactive) @{DriverPackagePath=$DriverPackagePath;ConfirmedBoard=$ConfirmedBoard;ConfirmationComputer=$ConfirmationComputer}}
@@ -146,4 +166,4 @@ param($DriverPackagePath,$ConfirmedBoard,$ConfirmationComputer,[switch]$NonInter
   Assert ((SamePath $startResult.Driver $startDriver) -and $startResult.Board -ceq 'board' -and $startResult.Computer -ceq 'computer' -and $startResult.NonInteractive) 'start entry selects canonical fixture and forwards driver flags'
   foreach($flag in @('AfterRestart','VerifyOnly')){$flags=@{};$flags[$flag]=$true;$rejected=$false;try{& (Join-Path $startFixture 'start_windows.ps1') @flags -ConfirmedBoard 'board'}catch{$rejected=$true};Assert $rejected ('verification route rejects new confirmation '+$flag)}
  }finally{$env:FIXTURE_START_CAPTURE=$oldStart}
-} finally {$env:TEMP=$oldTemp;$env:TMP=$oldTmp;$env:ProgramData=$oldProgram;$env:FIXTURE_LOG=$oldLog;$env:FIXTURE_ADMIN=$oldAdmin;$env:FIXTURE_FAIL=$oldFail;$env:FIXTURE_DRIVER=$oldDriver}
+} finally {$env:TEMP=$oldTemp;$env:TMP=$oldTmp;$env:ProgramData=$oldProgram;$env:FIXTURE_LOG=$oldLog;$env:FIXTURE_ADMIN=$oldAdmin;$env:FIXTURE_FAIL=$oldFail;$env:FIXTURE_DRIVER=$oldDriver;$env:FIXTURE_ELEVATION_FAIL=$oldElevationFail;$env:FIXTURE_HANDOFF=$null}
