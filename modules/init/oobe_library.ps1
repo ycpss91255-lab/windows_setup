@@ -110,21 +110,24 @@ function Get-InitOobeRegionalSettings {
  }
  if($Sources){foreach($key in $Sources.Keys){$read[$key]=$Sources[$key]}}
  $settings=[ordered]@{};$skipped=New-Object 'System.Collections.Generic.List[string]'
- $culture='^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$'
+ $culture='^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$';$usKeyboard='0409:00000409'
  function Value([string]$Key){try{$v=& $read[$Key];if($null -eq $v){return ''};return [string]$v}catch{return $null}}
  try{
   $tips=@(foreach($language in @(& $read.LanguageList)){foreach($tip in @($language.InputMethodTips)){if($null -ne $tip){[string]$tip}}})
   $layouts=@($tips|Where-Object {$_ -match '^[0-9A-Fa-f]{4}:[0-9A-Fa-f]{8}$'})
   $imes=@($tips|Where-Object {$_ -match '^[0-9A-Fa-f]{4}:\{[0-9A-Fa-f-]{36}\}\{[0-9A-Fa-f-]{36}\}$'})
-  if($tips.Count -eq 0){$skipped.Add('InputLocale：使用者語言清單沒有輸入法，未寫入鍵盤設定')}
-  elseif($layouts.Count+$imes.Count -ne $tips.Count){$skipped.Add('InputLocale：有無法辨識格式的輸入法（'+(@($tips|Where-Object {$_ -notin $layouts -and $_ -notin $imes}) -join '、')+'），未寫入鍵盤設定')}
-  elseif($imes.Count -eq 0){$settings.InputLocale=(@($layouts|ForEach-Object {$_.ToUpperInvariant()}|Select-Object -Unique) -join ';')}
+  if($tips.Count -eq 0){$skipped.Add('InputLocale：使用者語言清單沒有輸入法，只寫入英文美式鍵盤')}
+  elseif($layouts.Count+$imes.Count -ne $tips.Count){$skipped.Add('InputLocale：有無法辨識格式的輸入法（'+(@($tips|Where-Object {$_ -notin $layouts -and $_ -notin $imes}) -join '、')+'），只寫入英文美式鍵盤')}
+  elseif($imes.Count -eq 0){$settings.InputLocale=(@(@($usKeyboard)+@($layouts|ForEach-Object {$_.ToUpperInvariant()})|Select-Object -Unique) -join ';')}
   else{
    # Microsoft documents InputLocale as LCID:layout or language tags; an IME profile is expressed by its language tag so the format stays uniform.
-   $tags=@($tips|ForEach-Object {[Globalization.CultureInfo]::GetCultureInfo([Convert]::ToInt32($_.Substring(0,4),16)).Name}|Select-Object -Unique)
-   if(@($tags|Where-Object {$_ -notmatch $culture}).Count){$skipped.Add('InputLocale：輸入法語言無法對應語言標記，未寫入鍵盤設定')}else{$settings.InputLocale=($tags -join ';')}
+   # en-US first: its default input profile is the US keyboard 0409:00000409.
+   $tags=@(@('en-US')+@($tips|ForEach-Object {[Globalization.CultureInfo]::GetCultureInfo([Convert]::ToInt32($_.Substring(0,4),16)).Name})|Select-Object -Unique)
+   if(@($tags|Where-Object {$_ -notmatch $culture}).Count){$skipped.Add('InputLocale：輸入法語言無法對應語言標記，只寫入英文美式鍵盤')}else{$settings.InputLocale=($tags -join ';')}
   }
- }catch{$skipped.Add('InputLocale：無法讀取使用者語言清單，未寫入鍵盤設定')}
+ }catch{$skipped.Add('InputLocale：無法讀取使用者語言清單，只寫入英文美式鍵盤')}
+ # The default keyboard is always US English (same as $usInputTip in modules/input); other input methods follow it.
+ if(-not $settings.Contains('InputLocale')){$settings.InputLocale=$usKeyboard}
  $system=Value 'SystemLocale'
  if($system -match $culture){$settings.SystemLocale=$system}else{$skipped.Add('SystemLocale：無法讀取或格式不符，未寫入系統地區設定')}
  $ui=Value 'UILanguage'
