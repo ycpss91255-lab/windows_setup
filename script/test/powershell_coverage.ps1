@@ -4,6 +4,8 @@ param([Parameter(Mandatory=$true)][string]$ManifestPath,[Parameter(Mandatory=$tr
 $workerClock=[Diagnostics.Stopwatch]::StartNew()
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'powershell_worker_diagnostics.ps1')
+# 官方下載：暫態逾時、408、429、5xx 最多三次、單次逾時 120 秒、等待 1、2 秒，並記錄每次失敗原因；下載後仍核對 SHA512。
+. (Join-Path $PSScriptRoot '../docker/download_library.ps1')
 $version='6.0.0'
 # SHA512 from the official Gallery version metadata, not from a local binary.
 $packageHash='AHIAm7QW11As3sjMayo1rPU4JVIEfBL+ZILAyTyDnMPxMwLFQ3VeAA0prFTx+Y4DgZCUnH2N4+Xb0HDQua2EKA=='
@@ -19,9 +21,9 @@ function Get-PinnedPester {
  if(-not(Test-Path -LiteralPath $zip)){
   $download=Join-Path $cache ([guid]::NewGuid().ToString('N')+'.download')
   $tls=[Net.ServicePointManager]::SecurityProtocol
-  try{[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12;Invoke-WebRequest -Uri 'https://www.powershellgallery.com/api/v2/package/Pester/6.0.0' -OutFile $download -UseBasicParsing}finally{[Net.ServicePointManager]::SecurityProtocol=$tls}
+  try{[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12;Invoke-ContainerOfficialDownload -Uri 'https://www.powershellgallery.com/api/v2/package/Pester/6.0.0' -OutFile $download}finally{[Net.ServicePointManager]::SecurityProtocol=$tls}
   $hash=[Convert]::ToBase64String([Security.Cryptography.SHA512]::Create().ComputeHash([IO.File]::ReadAllBytes($download)))
-  if($hash -cne $packageHash){throw 'Pester 官方套件 SHA512 不符。'}
+  if($hash -cne $packageHash){Remove-Item -LiteralPath $download -Force -ErrorAction SilentlyContinue;throw 'Pester 官方套件 SHA512 不符。'}
   # 並行的 suite 可能同時下載：以不覆寫的搬移發布，目標已被另一個行程發布時沿用它（後面仍會驗證雜湊），並清掉自己的下載暫存檔。
   try{[IO.File]::Move($download,$zip)}catch [IO.IOException]{if(-not(Test-Path -LiteralPath $zip -PathType Leaf)){throw}}finally{Remove-Item -LiteralPath $download -Force -ErrorAction SilentlyContinue}
  }
