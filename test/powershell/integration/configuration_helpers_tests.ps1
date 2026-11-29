@@ -36,7 +36,11 @@ function Test-Path {param($LiteralPath,$Path,$PathType) $p=if($LiteralPath){$Lit
 try{
  foreach($mode in @('success','module_failure','device_failure','audit_failure','skip','unknown_layout')){
   $global:configurationFixture=@{Calls=[Collections.Generic.List[string]]::new();Fail=$(if($mode -eq 'module_failure'){'apply_power_settings.ps1'}elseif($mode -eq 'audit_failure'){'audit_nuc.ps1'}else{''});Skip=$(if($mode -eq 'skip'){'install_drivers.ps1'}else{''});Unknown=$(if($mode -eq 'unknown_layout'){'desktop_icon_layout.ps1'}else{''});Problem=($mode -eq 'device_failure');Stopped=$false}
-  $caught='';try{Invoke-SetupConfiguration -Hardware ([pscustomobject]@{}) -UserName fixture -AutoLogonPassword fixture-secret -DriverPackagePath 'fixture drivers' -ConfirmedBoard NUC8i7HVB -ConfirmationComputer fixture -NonInteractive}catch{$caught=$_.Exception.Message}
+  $completion={$global:configurationFixture.CompletionCalls++;$global:configurationFixture.CompletionBeforeStop=-not $global:configurationFixture.Stopped;if($mode -eq 'audit_failure'){throw 'fixture completion failure'}}
+  $global:configurationFixture.CompletionCalls=0
+  $caught='';try{Invoke-SetupConfiguration -Hardware ([pscustomobject]@{}) -UserName fixture -AutoLogonPassword fixture-secret -DriverPackagePath 'fixture drivers' -ConfirmedBoard NUC8i7HVB -ConfirmationComputer fixture -Completion $completion -NonInteractive}catch{$caught=$_.Exception.Message}
+  Assert ($global:configurationFixture.CompletionCalls -eq 1 -and $global:configurationFixture.CompletionBeforeStop -and $global:configurationFixture.Stopped) ('結束前處理只執行一次且在轉錄結束前 '+$mode)
+  Assert (-not $caught.Contains('fixture completion failure')) ('結束前處理失敗不覆蓋本輪原本結果 '+$mode)
   if($caught){Write-Host ('caught='+$caught)}
   $r=Get-Content -LiteralPath (Join-Path $fixture 'Setup-Result.json') -Raw|ConvertFrom-Json
   Assert ($r.Success -eq ($mode -in @('success','skip'))) ('真主流程結果 '+$mode)
