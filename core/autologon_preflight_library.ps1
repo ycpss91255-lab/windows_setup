@@ -3,14 +3,7 @@
 function Test-SetupAutoLogonPassword {
  # 回傳 Windows 錯誤碼；0 表示密碼正確。密碼以非受控記憶體傳給 LogonUser，用完立即清零。
  param([string]$UserName=$env:USERNAME,[securestring]$Password)
- if(-not ('WindowsSetup.AutoLogonCredential' -as [type])){
-  Add-Type -Namespace WindowsSetup -Name AutoLogonCredential -MemberDefinition @"
-[DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
-public static extern bool LogonUserW(string user, string domain, IntPtr password, int logonType, int provider, out IntPtr token);
-[DllImport("kernel32.dll", SetLastError=true)]
-public static extern bool CloseHandle(IntPtr handle);
-"@
- }
+ if(-not ('WindowsSetup.AutoLogonCredential' -as [type])){Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;namespace WindowsSetup{public static class AutoLogonCredential{[DllImport("advapi32.dll",SetLastError=true,CharSet=CharSet.Unicode)]public static extern bool LogonUserW(string user,string domain,IntPtr password,int logonType,int provider,out IntPtr token);[DllImport("kernel32.dll",SetLastError=true)]public static extern bool CloseHandle(IntPtr handle);}}' -ErrorAction Stop}
  $pointer=[Runtime.InteropServices.Marshal]::SecureStringToGlobalAllocUnicode($Password);$token=[IntPtr]::Zero
  try{
   if([WindowsSetup.AutoLogonCredential]::LogonUserW($UserName,'.',$pointer,2,0,[ref]$token)){return 0}
