@@ -1,0 +1,35 @@
+{
+ "Issue": 495,
+ "CapturedAt": "2026-11-29",
+ "Sid": "S-1-5-21-1-2-3-500",
+ "ImageState": "IMAGE_STATE_SPECIALIZE_RESEAL_TO_AUDIT",
+ "UnfixedRoute": "RejectUnknownSetupState",
+ "UnfixedRechecks": 6,
+ "UnfixedReason": "同一工作階段仍有安裝或系統準備程序（setup.exe）",
+ "ObservedContext": {
+  "IsAdministrator": true,
+  "DesktopOwned": true
+ },
+ "ObservedModeFacts": {
+  "ReadSucceeded": true,
+  "Build": 26300,
+  "ProductType": 1,
+  "IsWinPE": false,
+  "LocalBuiltin": true,
+  "OobeApiSucceeded": true,
+  "OobeComplete": false,
+  "OobeProcessInSession": false,
+  "SetupProcessInSession": true,
+  "SetupProcessNames": ["setup.exe"],
+  "OobeProcessNames": [],
+  "SysprepProcessIds": [],
+  "ProfileMatches": true
+ },
+ "ObservedSessionProcesses": ["explorer.exe", "setup.exe"],
+ "AssumedSetupProcess": {
+  "Confirmed": false,
+  "Source": "windeploy.exe 內嵌字串 %windir%\\system32\\oobe\\setup.exe（無參數）",
+  "RelativeExecutablePath": "System32\\oobe\\setup.exe",
+  "Arguments": ""
+ }
+}

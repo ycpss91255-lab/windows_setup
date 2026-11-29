@@ -20,6 +20,24 @@ function Get-SetupInitContext {
  $context|Add-Member NoteProperty ModeFacts (Get-SetupInitPreparationFacts -Identity $context) -Force
  return $context
 }
+# Masks the profile folder name in a path or command line; the result is kept only in local diagnostics.
+function Hide-SetupInitUserPath($Text) {
+ if($null -eq $Text){return $null}
+ $value=[string]$Text
+ try{
+  $profilesRoot=[IO.Path]::GetDirectoryName([Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile,[Environment+SpecialFolderOption]::DoNotVerify))
+  if($profilesRoot){$value=[regex]::Replace($value,'(?i)'+[regex]::Escape($profilesRoot)+'\\[^\\"]+',($profilesRoot+'\<user>').Replace('$','$$'))}
+ }catch{}
+ return $value
+}
+# Identity of a same-session Setup process for routing (#495) and diagnosis; lookups of parent and owner are best effort.
+function Get-SetupInitProcessIdentity {
+ param($Process,$Identity)
+ $parentName=$null;$ownerSelf=$null;$ownerSystem=$null
+ try{if($null -ne $Process.ParentProcessId){$parent=@(Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$Process.ParentProcessId) -ErrorAction Stop)|Select-Object -First 1;if($null -ne $parent){$parentName=[string]$parent.Name}}}catch{$parentName=$null}
+ try{$owner=Invoke-CimMethod -InputObject $Process -MethodName GetOwnerSid -ErrorAction Stop;if(($owner.ReturnValue -is [uint32] -or $owner.ReturnValue -is [int]) -and $owner.ReturnValue -eq 0 -and $owner.Sid){$ownerSelf=([string]$owner.Sid -eq [string]$Identity.Sid);$ownerSystem=([string]$owner.Sid -eq 'S-1-5-18')}}catch{$ownerSelf=$null;$ownerSystem=$null}
+ return @{Name=[string]$Process.Name;ProcessId=$Process.ProcessId;ExecutablePath=(Hide-SetupInitUserPath $Process.ExecutablePath);CommandLine=(Hide-SetupInitUserPath $Process.CommandLine);ParentProcessId=$Process.ParentProcessId;ParentName=$parentName;OwnerIsSelf=$ownerSelf;OwnerIsSystem=$ownerSystem}
+}
 function Get-SetupInitPreparationFacts {
  param($Identity)
  try{
@@ -34,11 +52,13 @@ function Get-SetupInitPreparationFacts {
   $oobeNames=[string[]]@($processes|Where-Object {$_.Name -in @('msoobe.exe','CloudExperienceHostBroker.exe','CloudExperienceHostApp.exe','oobenetworkconnectionflow.exe')}|ForEach-Object {[string]$_.Name}|Sort-Object -Unique)
   $setupNames=[string[]]@($processes|Where-Object {$_.Name -in @('setup.exe','setuphost.exe','setupprep.exe','sysprep.exe')}|ForEach-Object {[string]$_.Name}|Sort-Object -Unique)
   $sysprepIds=[int[]]@($processes|Where-Object {$_.Name -eq 'sysprep.exe' -and $null -ne $_.ProcessId}|ForEach-Object {[int]$_.ProcessId}|Where-Object {$_ -gt 0})
+  $setupProcesses=@($processes|Where-Object {$_.Name -in @('setup.exe','setuphost.exe','setupprep.exe','sysprep.exe')}|ForEach-Object {Get-SetupInitProcessIdentity -Process $_ -Identity $Identity})
+  $windowsDirectory=[Environment]::GetFolderPath([Environment+SpecialFolder]::Windows)
   $oobe=$oobeNames.Count -gt 0
   $setupBusy=$setupNames.Count -gt 0
   $localBuiltin=$false
   if($Identity.Sid -match '-500$'){$user=Get-LocalUser -SID $Identity.UserSID -ErrorAction Stop;$localBuiltin=([string]$user.SID -eq $Identity.Sid)}
-  return @{ReadSucceeded=$true;Build=[int]$os.BuildNumber;ProductType=[int]$os.ProductType;IsWinPE=[bool](Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT' -ErrorAction Stop);OobeApiSucceeded=$completion.Succeeded;OobeComplete=$completion.Complete;SetupInProgress=$setup.SystemSetupInProgress;OobeInProgress=$setup.OOBEInProgress;OobeProcessInSession=$oobe;SetupProcessInSession=$setupBusy;OobeProcessNames=$oobeNames;SetupProcessNames=$setupNames;SysprepProcessIds=$sysprepIds;ProfileMatches=[bool]$profileMatches;LocalBuiltin=[bool]$localBuiltin}
+  return @{ReadSucceeded=$true;Build=[int]$os.BuildNumber;ProductType=[int]$os.ProductType;IsWinPE=[bool](Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT' -ErrorAction Stop);OobeApiSucceeded=$completion.Succeeded;OobeComplete=$completion.Complete;SetupInProgress=$setup.SystemSetupInProgress;OobeInProgress=$setup.OOBEInProgress;OobeProcessInSession=$oobe;SetupProcessInSession=$setupBusy;OobeProcessNames=$oobeNames;SetupProcessNames=$setupNames;SysprepProcessIds=$sysprepIds;SetupProcesses=$setupProcesses;WindowsDirectory=$windowsDirectory;ProfileMatches=[bool]$profileMatches;LocalBuiltin=[bool]$localBuiltin}
  }catch{return @{ReadSucceeded=$false}}
 }
 # Asks the Audit-mode Sysprep dialog window to close (same as Cancel); never force-kills a process that may be working.
