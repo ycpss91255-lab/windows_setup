@@ -20,6 +20,32 @@ function Get-SetupInitContext {
  $context|Add-Member NoteProperty ModeFacts (Get-SetupInitPreparationFacts -Identity $context) -Force
  return $context
 }
+# Masks the profile folder name in a path or command line; the result is kept only in local diagnostics.
+function Hide-SetupInitUserPath($Text) {
+ if($null -eq $Text){return $null}
+ $value=[string]$Text
+ try{
+  $profilesRoot=[IO.Path]::GetDirectoryName([Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile,[Environment+SpecialFolderOption]::DoNotVerify))
+  if($profilesRoot){$value=[regex]::Replace($value,'(?i)'+[regex]::Escape($profilesRoot)+'\\[^\\"]+',($profilesRoot+'\<user>').Replace('$','$$'))}
+ }catch{}
+ return $value
+}
+# Identity of a same-session Setup process, recorded for diagnosis (#495); only Test-SetupInitEdgeInstallerProcess, which reads the raw process, affects the decision; lookups of parent and owner are best effort.
+function Get-SetupInitProcessIdentity {
+ param($Process,$Identity)
+ $parentName=$null;$ownerSelf=$null;$ownerSystem=$null
+ try{if($null -ne $Process.ParentProcessId){$parent=@(Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$Process.ParentProcessId) -ErrorAction Stop)|Select-Object -First 1;if($null -ne $parent){$parentName=[string]$parent.Name}}}catch{$parentName=$null}
+ try{$owner=Invoke-CimMethod -InputObject $Process -MethodName GetOwnerSid -ErrorAction Stop;if(($owner.ReturnValue -is [uint32] -or $owner.ReturnValue -is [int]) -and $owner.ReturnValue -eq 0 -and $owner.Sid){$ownerSelf=([string]$owner.Sid -eq [string]$Identity.Sid);$ownerSystem=([string]$owner.Sid -eq 'S-1-5-18')}}catch{$ownerSelf=$null;$ownerSystem=$null}
+ return @{Name=[string]$Process.Name;ProcessId=$Process.ProcessId;ExecutablePath=(Hide-SetupInitUserPath $Process.ExecutablePath);CommandLine=(Hide-SetupInitUserPath $Process.CommandLine);ParentProcessId=$Process.ParentProcessId;ParentName=$parentName;OwnerIsSelf=$ownerSelf;OwnerIsSystem=$ownerSystem}
+}
+# Edge's own installer (#495 device record) is not a Windows Setup blocker only when its path is %ProgramFiles(x86)%\Microsoft\Edge\Application\<numeric version>\Installer\setup.exe and its command line carries --msedge; an unreadable path, command line or root keeps it a blocker.
+function Test-SetupInitEdgeInstallerProcess($Process) {
+ $programRoot=[Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+ $path=[string]$Process.ExecutablePath;$command=[string]$Process.CommandLine
+ if(-not $programRoot -or -not $path -or -not $command -or [string]$Process.Name -ine 'setup.exe'){return $false}
+ $pattern='^'+[regex]::Escape($programRoot.TrimEnd('\'))+'\\Microsoft\\Edge\\Application\\\d+(?:\.\d+)+\\Installer\\setup\.exe$'
+ return ([regex]::IsMatch($path,$pattern,[Text.RegularExpressions.RegexOptions]::IgnoreCase) -and [regex]::IsMatch($command,'(?:^|\s)--msedge(?:\s|$)'))
+}
 function Get-SetupInitPreparationFacts {
  param($Identity)
  try{
@@ -32,13 +58,14 @@ function Get-SetupInitPreparationFacts {
   $profileMatches=($registered -and $nativeProfile -and [IO.Path]::GetFullPath($registered).TrimEnd('\') -ieq [IO.Path]::GetFullPath($nativeProfile).TrimEnd('\'))
   $processes=@(Get-CimInstance Win32_Process -Filter "Name='msoobe.exe' OR Name='CloudExperienceHostBroker.exe' OR Name='CloudExperienceHostApp.exe' OR Name='oobenetworkconnectionflow.exe' OR Name='setup.exe' OR Name='setuphost.exe' OR Name='setupprep.exe' OR Name='sysprep.exe'" -ErrorAction Stop|Where-Object SessionId -eq $Identity.SessionId)
   $oobeNames=[string[]]@($processes|Where-Object {$_.Name -in @('msoobe.exe','CloudExperienceHostBroker.exe','CloudExperienceHostApp.exe','oobenetworkconnectionflow.exe')}|ForEach-Object {[string]$_.Name}|Sort-Object -Unique)
-  $setupNames=[string[]]@($processes|Where-Object {$_.Name -in @('setup.exe','setuphost.exe','setupprep.exe','sysprep.exe')}|ForEach-Object {[string]$_.Name}|Sort-Object -Unique)
+  $setupNames=[string[]]@($processes|Where-Object {$_.Name -in @('setup.exe','setuphost.exe','setupprep.exe','sysprep.exe') -and -not (Test-SetupInitEdgeInstallerProcess $_)}|ForEach-Object {[string]$_.Name}|Sort-Object -Unique)
   $sysprepIds=[int[]]@($processes|Where-Object {$_.Name -eq 'sysprep.exe' -and $null -ne $_.ProcessId}|ForEach-Object {[int]$_.ProcessId}|Where-Object {$_ -gt 0})
+  $setupProcesses=@($processes|Where-Object {$_.Name -in @('setup.exe','setuphost.exe','setupprep.exe','sysprep.exe')}|ForEach-Object {$record=Get-SetupInitProcessIdentity -Process $_ -Identity $Identity;$record.EdgeInstaller=[bool](Test-SetupInitEdgeInstallerProcess $_);$record})
   $oobe=$oobeNames.Count -gt 0
   $setupBusy=$setupNames.Count -gt 0
   $localBuiltin=$false
   if($Identity.Sid -match '-500$'){$user=Get-LocalUser -SID $Identity.UserSID -ErrorAction Stop;$localBuiltin=([string]$user.SID -eq $Identity.Sid)}
-  return @{ReadSucceeded=$true;Build=[int]$os.BuildNumber;ProductType=[int]$os.ProductType;IsWinPE=[bool](Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT' -ErrorAction Stop);OobeApiSucceeded=$completion.Succeeded;OobeComplete=$completion.Complete;SetupInProgress=$setup.SystemSetupInProgress;OobeInProgress=$setup.OOBEInProgress;OobeProcessInSession=$oobe;SetupProcessInSession=$setupBusy;OobeProcessNames=$oobeNames;SetupProcessNames=$setupNames;SysprepProcessIds=$sysprepIds;ProfileMatches=[bool]$profileMatches;LocalBuiltin=[bool]$localBuiltin}
+  return @{ReadSucceeded=$true;Build=[int]$os.BuildNumber;ProductType=[int]$os.ProductType;IsWinPE=[bool](Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT' -ErrorAction Stop);OobeApiSucceeded=$completion.Succeeded;OobeComplete=$completion.Complete;SetupInProgress=$setup.SystemSetupInProgress;OobeInProgress=$setup.OOBEInProgress;OobeProcessInSession=$oobe;SetupProcessInSession=$setupBusy;OobeProcessNames=$oobeNames;SetupProcessNames=$setupNames;SysprepProcessIds=$sysprepIds;SetupProcesses=$setupProcesses;ProfileMatches=[bool]$profileMatches;LocalBuiltin=[bool]$localBuiltin}
  }catch{return @{ReadSucceeded=$false}}
 }
 # Asks the Audit-mode Sysprep dialog window to close (same as Cancel); never force-kills a process that may be working.
@@ -100,7 +127,7 @@ $sid=$context.Sid
 if($ExpectedUserSID -and $ExpectedUserSID -ne $sid){throw '提權後帳號已改變，請使用原帳號的管理員權限。'}
 $admin=$context.IsAdministrator;$imageState=$context.ImageState;$desktopOwned=$context.DesktopOwned
 $route=Get-InitRoute -Sid $sid -ImageState $imageState -IsAdministrator $admin -DesktopOwned $desktopOwned -ModeFacts $context.ModeFacts
-$sysprepClosed=$false;$rechecks=0;$recheckLimit=6;$recheckSeconds=5
+$sysprepClosed=$false;$rechecks=0;$recheckLimit=30;$recheckSeconds=10
 while($route -eq 'RejectUnknownSetupState'){
  if(-not $sysprepClosed -and (Test-InitSysprepDialogOnlyBlocker -Sid $sid -ImageState $imageState -IsAdministrator $admin -DesktopOwned $desktopOwned -ModeFacts $context.ModeFacts)){
   if(-not (Close-SetupInitSysprepDialog -ProcessIds $context.ModeFacts.SysprepProcessIds)){
@@ -110,7 +137,8 @@ while($route -eq 'RejectUnknownSetupState'){
   Write-Host '已關閉稽核模式自動開啟的 Sysprep（系統準備工具）對話框，重新確認狀態。'
   $sysprepClosed=$true
  }elseif($rechecks -lt $recheckLimit -and (Test-InitTransientSetupBlocker -Sid $sid -ImageState $imageState -IsAdministrator $admin -DesktopOwned $desktopOwned -ModeFacts $context.ModeFacts)){
-  if($rechecks -eq 0){Write-Host ('同一工作階段仍有安裝或 OOBE 程序，可能是開機初期仍在收尾；每 '+$recheckSeconds+' 秒重新檢查，最多 '+$recheckLimit+' 次。')}
+  $waitedSeconds=$rechecks*$recheckSeconds
+  Write-Host ('同一工作階段仍有安裝或 OOBE 程序（'+(Format-InitProcessNames (@($context.ModeFacts.SetupProcessNames)+@($context.ModeFacts.OobeProcessNames)))+'），可能仍在收尾；已等待 '+$waitedSeconds+' 秒，剩餘約 '+($recheckLimit*$recheckSeconds-$waitedSeconds)+' 秒，每 '+$recheckSeconds+' 秒重新檢查。按 Ctrl+C 可中止，不會變更設定。')
   Start-Sleep -Seconds $recheckSeconds
   $rechecks++
  }else{break}

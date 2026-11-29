@@ -147,7 +147,7 @@ Assert ($m -match '桌面' -and $script:records.Count -eq 1 -and $script:sleeps.
 $m=Invoke-Case @((New-Context (Facts $busyOobe)),(New-Context (Facts $busySetup)),(New-Context $ready))
 Assert ((Reached) -and $script:reads -eq 3 -and $script:sleeps.Count -eq 2 -and $script:records.Count -eq 0) '開機初期 OOBE／安裝程序收尾後重新檢查通過並繼續'
 $m=Invoke-Case @((New-Context (Facts $busyOobe)))
-Assert ($script:sleeps.Count -ge 1 -and $script:sleeps.Count -le 10 -and (($script:sleeps|Measure-Object -Sum).Sum) -le 60 -and $script:prompts.Count -eq 0 -and $script:writes -eq 0) '重新檢查有次數與總時間上限'
+Assert ($script:sleeps.Count -ge 1 -and $script:sleeps.Count -le 30 -and (($script:sleeps|Measure-Object -Sum).Sum) -le 300 -and $script:prompts.Count -eq 0 -and $script:writes -eq 0) '重新檢查有次數與總時間上限（#495：最多約 5 分鐘）'
 Assert ($m -match 'msoobe\.exe' -and $m -match ('重新檢查 '+$script:sleeps.Count+' 次') -and $m -match ('約 '+(($script:sleeps|Measure-Object -Sum).Sum)+' 秒') -and $script:records.Count -eq 1 -and $script:records[0].Rechecks -eq $script:sleeps.Count) '重新檢查仍不符時說明次數與時間並寫紀錄'
 $m=Invoke-Case @((New-Context (Facts $busyOobe) -Sid 'S-1-5-21-1-2-3-1001' -State 'IMAGE_STATE_COMPLETE'))
 Assert ($script:sleeps.Count -eq 0 -and $script:records.Count -eq 1) '非稽核帳號情境不重新檢查'
