@@ -9,9 +9,12 @@ if($AfterRestart -or $VerifyOnly){
 }else{
  . (Join-Path $PSScriptRoot 'network_preflight_library.ps1')
  . (Join-Path $PSScriptRoot 'hardware.ps1')
+ . (Join-Path $PSScriptRoot 'autologon_preflight_library.ps1')
  $interactive=(-not $NonInteractive) -and (Test-SetupInteractiveHost)
+ # 需要回答的問題全部在最開頭：先問並驗證自動登入密碼，再網路預檢與選包，之後全自動。
+ $credential=@{};if($interactive){$credential.AutoLogonCredential=Read-SetupAutoLogonCredential -UserName $env:USERNAME}
  Show-SetupNetworkPreflight -Interactive:$interactive
  try{$request=Select-SetupDriverRequest -PackageRoot (Split-Path -Parent $PSScriptRoot) -DriverPackagePath $DriverPackagePath -PathSpecified:$PSBoundParameters.ContainsKey('DriverPackagePath') -ConfirmedBoard $ConfirmedBoard -ConfirmationComputer $ConfirmationComputer -Interactive:$interactive}
  catch{Write-SetupAbortedDriverChoice -PackageRoot (Split-Path -Parent $PSScriptRoot) -ErrorRecord $_;throw}
- & (Join-Path $PSScriptRoot $entry) -DriverPackagePath $request.DriverPackagePath -ConfirmedBoard $request.ConfirmedBoard -ConfirmationComputer $request.ConfirmationComputer -SelectionRecord ([string]$request.SelectionRecord) -NonInteractive:$NonInteractive
+ & (Join-Path $PSScriptRoot $entry) -DriverPackagePath $request.DriverPackagePath -ConfirmedBoard $request.ConfirmedBoard -ConfirmationComputer $request.ConfirmationComputer -SelectionRecord ([string]$request.SelectionRecord) -NonInteractive:$NonInteractive @credential
 }
