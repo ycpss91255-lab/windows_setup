@@ -28,12 +28,20 @@ func mergeTitle(repo, id string) (string, error) {
 	return strings.TrimRight(string(b), "\r\n"), nil
 }
 
-// This merge was already on main before this check was adopted. It is not a
-// graph root: only its own title is exempt for historical tag/dispatch scans.
+// These merges were already on main and cannot be rewritten. They are not graph
+// roots: only their own titles are exempt for historical tag/dispatch scans.
 const historicalAdoptionMerge = "fb7a85067449f316055fe4867318d2037e560455"
 
+var historicalTitleExceptions = map[string]bool{
+	historicalAdoptionMerge: true,
+	// #412：倉庫改名前的佇列合併，標題 owner 為舊帳號。
+	"0a8362d85337fd898fd2bda2299b37b5bd49d4b0": true,
+	// #413：兩個父提交但標題非「合併：」或 GitHub 合併格式。
+	"a33cd1513e523ca6e4890499ebe8751c07faa58e": true,
+}
+
 func titleException(kind, oid string) bool {
-	return (kind == "tag" || kind == "dispatch_main") && oid == historicalAdoptionMerge
+	return (kind == "tag" || kind == "dispatch_main") && historicalTitleExceptions[oid]
 }
 
 func validateMergeTitles(repo string, tips, excluded []string) error {
