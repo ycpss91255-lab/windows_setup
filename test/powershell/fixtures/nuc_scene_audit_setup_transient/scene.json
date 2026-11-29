@@ -33,12 +33,6 @@
   "explorer.exe",
   "setup.exe"
  ],
- "AssumedSetupProcess": {
-  "Confirmed": false,
-  "Source": "假設，未經現場確認。UnattendGC 紀錄中 windeploy.exe 啟動的 %windir%\\system32\\oobe\\setup.exe 已在稽核模式開機前結束（exit 0x0），稽核開機未記錄任何 setup.exe 啟動；現場程序的路徑、命令列與父程序未知",
-  "RelativeExecutablePath": "System32\\oobe\\setup.exe",
-  "Arguments": ""
- },
  "RejectRecords": [
   "init_reject_20261129T013940329Z.json",
   "init_reject_20261129T014044989Z.json"
@@ -47,8 +41,21 @@
   "09:32:21 windeploy.exe 啟動 C:\\WINDOWS\\system32\\oobe\\setup.exe",
   "09:33:48 該 setup.exe 結束，exit 0x0；隨後重開機",
   "09:35:17 稽核開機：windeploy.exe 啟動 audit.exe /system",
-  "09:35:24 audit.exe /user 啟動 sysprep.exe /reboot",
-  "09:39:40、09:40:44 Init 兩次拒絕，同工作階段有 setup.exe、無 sysprep.exe",
-  "09:46:20 Sysprep 開始（Init 已通過），09:49:20 oobeSystem 以本工具 answer file 建立帳號"
- ]
+  "09:35:24 audit.exe /user 開啟 sysprep.exe /reboot 對話框",
+  "09:38:56 Sysprep 對話框按取消（sysprep dialog box returned FALSE）",
+  "09:39:40、09:40:44 Init 兩次拒絕，同工作階段有 setup.exe、無 sysprep.exe，各已重新檢查 6 次",
+  "09:41:16 診斷仍看到同工作階段 setup.exe",
+  "09:46:14 同一套工具包第三次執行 Init 通過，Sysprep /oobe /quit 使用本工具 answer file",
+  "09:49:20 oobeSystem 以本工具 answer file 建立帳號"
+ ],
+ "SetupProcessIdentity": {
+  "Confirmed": false,
+  "Note": "現場只記錄名稱；路徑、命令列、父程序與擁有者未知。Prefetch 的 SETUP.EXE-*.pf 都建立於 09:51 之後，無法回推。"
+ },
+ "ObservedSetupLifetime": {
+  "PresentFrom": "09:39:40",
+  "PresentUntilAtLeast": "09:41:16",
+  "GoneBefore": "09:46:14",
+  "Note": "存在超過 30 秒、少於約 7 分鐘的暫時程序"
+ }
 }

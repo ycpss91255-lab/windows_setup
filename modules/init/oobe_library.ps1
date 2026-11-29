@@ -5,8 +5,7 @@ function Get-InitRoute {
  if($null -ne $ModeFacts){
   if($ModeFacts.ReadSucceeded -isnot [bool] -or -not $ModeFacts.ReadSucceeded){return 'RejectUnknownSetupState'}
   foreach($flag in @('IsWinPE','OobeApiSucceeded','OobeComplete','OobeProcessInSession','SetupProcessInSession','ProfileMatches','LocalBuiltin')){if($ModeFacts.$flag -isnot [bool]){return 'RejectUnknownSetupState'}}
-  $setupBlocks=($ModeFacts.SetupProcessInSession -and -not (Test-InitAuditSetupHostAllowed -Sid $Sid -ImageState $ImageState -IsAdministrator $IsAdministrator -ModeFacts $ModeFacts))
-  if($ModeFacts.Build -lt 22621 -or $ModeFacts.ProductType -ne 1 -or $ModeFacts.IsWinPE -or -not $ModeFacts.OobeApiSucceeded -or $setupBlocks -or $ModeFacts.OobeProcessInSession -or -not $ModeFacts.ProfileMatches -or -not $DesktopOwned){return 'RejectUnknownSetupState'}
+  if($ModeFacts.Build -lt 22621 -or $ModeFacts.ProductType -ne 1 -or $ModeFacts.IsWinPE -or -not $ModeFacts.OobeApiSucceeded -or $ModeFacts.SetupProcessInSession -or $ModeFacts.OobeProcessInSession -or -not $ModeFacts.ProfileMatches -or -not $DesktopOwned){return 'RejectUnknownSetupState'}
   if($ImageState -eq 'IMAGE_STATE_COMPLETE' -and $ModeFacts.OobeComplete -and $Sid -notmatch '-500$'){if(-not $IsAdministrator){return 'ElevationRequired'};return 'DesktopReady'}
   # Operational eligibility only: no public IsAuditMode contract is inferred here.
   if($IsAdministrator -and $Sid -match '-500$' -and $ModeFacts.LocalBuiltin -and -not $ModeFacts.OobeComplete -and $ImageState -in (Get-InitPreparableImageState)){return 'PrepareOobe'}
@@ -18,29 +17,6 @@ function Get-InitRoute {
  }
  if($ImageState -eq 'IMAGE_STATE_COMPLETE' -and $DesktopOwned){return 'DesktopReady'}
  return 'RejectUnknownSetupState'
-}
-# #495: a same-session setup.exe blocked Init in Audit mode. Its path, arguments and parent are NOT yet confirmed on a device
-# (the windeploy.exe-launched oobe\setup.exe had already exited before the Audit boot); only this exact identity is accepted.
-function Test-InitAuditSetupHostProcess {
- param($Process,[string]$WindowsDirectory)
- if($null -eq $Process -or [string]::IsNullOrWhiteSpace($WindowsDirectory)){return $false}
- $path=[string]$Process.ExecutablePath;$command=[string]$Process.CommandLine
- if([string]$Process.Name -ine 'setup.exe' -or [string]::IsNullOrWhiteSpace($path) -or [string]::IsNullOrWhiteSpace($command)){return $false}
- try{$expected=[IO.Path]::GetFullPath([IO.Path]::Combine($WindowsDirectory,'System32\oobe\setup.exe'));$actual=[IO.Path]::GetFullPath($path)}catch{return $false}
- if($actual -ine $expected){return $false}
- $command=$command.Trim()
- return ($command -ieq $expected -or $command -ieq ('"'+$expected+'"'))
-}
-# True only for the Audit-mode built-in Administrator when the sole same-session Setup process is the Audit Windows Setup host.
-function Test-InitAuditSetupHostAllowed {
- param([string]$Sid,[string]$ImageState,[bool]$IsAdministrator,$ModeFacts,[switch]$ExceptSysprep)
- if($Sid -notmatch '-500$' -or -not $IsAdministrator -or $ImageState -notmatch '^IMAGE_STATE_(GENERALIZE|SPECIALIZE)_RESEAL_TO_AUDIT$'){return $false}
- if($null -eq $ModeFacts -or $ModeFacts.LocalBuiltin -isnot [bool] -or -not $ModeFacts.LocalBuiltin -or $ModeFacts.OobeComplete -isnot [bool] -or $ModeFacts.OobeComplete){return $false}
- $processes=@($ModeFacts.SetupProcesses|Where-Object {$null -ne $_})
- $names=@($ModeFacts.SetupProcessNames|Where-Object {$null -ne $_}|ForEach-Object {[string]$_})
- if($ExceptSysprep){$processes=@($processes|Where-Object {[string]$_.Name -ine 'sysprep.exe'});$names=@($names|Where-Object {$_ -ine 'sysprep.exe'})}
- if($processes.Count -ne 1 -or $names.Count -ne 1 -or $names[0] -ine 'setup.exe'){return $false}
- return (Test-InitAuditSetupHostProcess -Process $processes[0] -WindowsDirectory ([string]$ModeFacts.WindowsDirectory))
 }
 function Get-InitPreparableImageState {
  return @('IMAGE_STATE_UNDEPLOYABLE','IMAGE_STATE_GENERALIZE_RESEAL_TO_AUDIT','IMAGE_STATE_SPECIALIZE_RESEAL_TO_AUDIT','IMAGE_STATE_GENERALIZE_RESEAL_TO_OOBE','IMAGE_STATE_SPECIALIZE_RESEAL_TO_OOBE')
@@ -69,7 +45,7 @@ function Get-InitRouteRejectReasons {
   if($ModeFacts.ProductType -ne 1){$reasons.Add('不是 Windows 用戶端版本（ProductType='+$(if($null -ne $ModeFacts.ProductType){$ModeFacts.ProductType}else{'未知'})+'）')}
   if($ModeFacts.IsWinPE -eq $true){$reasons.Add('目前在 WinPE 環境，不是已安裝的 Windows')}
   if($ModeFacts.OobeApiSucceeded -eq $false){$reasons.Add('無法查詢 OOBE 是否完成')}
-  if($ModeFacts.SetupProcessInSession -eq $true -and -not (Test-InitAuditSetupHostAllowed -Sid $Sid -ImageState $ImageState -IsAdministrator $IsAdministrator -ModeFacts $ModeFacts)){
+  if($ModeFacts.SetupProcessInSession -eq $true){
    $text='同一工作階段仍有安裝或系統準備程序（'+(Format-InitProcessNames $ModeFacts.SetupProcessNames)+'）'
    if(@($ModeFacts.SetupProcessNames|Where-Object {[string]$_ -ieq 'sysprep.exe'}).Count){$text+='；若是 Sysprep（系統準備工具）對話框，請按「取消」關閉後重跑 init.cmd'}
    $reasons.Add($text)
@@ -106,8 +82,7 @@ function Test-InitSysprepDialogOnlyBlocker {
  if($ModeFacts -isnot [Collections.IDictionary] -or $ModeFacts.SetupProcessInSession -isnot [bool] -or -not $ModeFacts.SetupProcessInSession -or $ModeFacts.OobeProcessInSession -isnot [bool] -or $ModeFacts.OobeProcessInSession -or $ModeFacts.LocalBuiltin -isnot [bool] -or -not $ModeFacts.LocalBuiltin -or $ModeFacts.OobeComplete -isnot [bool] -or $ModeFacts.OobeComplete){return $false}
  $names=@($ModeFacts.SetupProcessNames|Where-Object {$null -ne $_})
  $ids=@($ModeFacts.SysprepProcessIds|Where-Object {$_ -is [int] -and $_ -gt 0})
- if($names.Count -eq 0 -or @($names|Where-Object {[string]$_ -ieq 'sysprep.exe'}).Count -eq 0 -or $ids.Count -eq 0){return $false}
- if(@($names|Where-Object {[string]$_ -ine 'sysprep.exe'}).Count -and -not (Test-InitAuditSetupHostAllowed -Sid $Sid -ImageState $ImageState -IsAdministrator $IsAdministrator -ModeFacts $ModeFacts -ExceptSysprep)){return $false}
+ if($names.Count -eq 0 -or @($names|Where-Object {[string]$_ -ine 'sysprep.exe'}).Count -or $ids.Count -eq 0){return $false}
  $probe=@{};foreach($key in $ModeFacts.Keys){$probe[$key]=$ModeFacts[$key]};$probe['SetupProcessInSession']=$false
  return ((Get-InitRoute -Sid $Sid -ImageState $ImageState -IsAdministrator $IsAdministrator -DesktopOwned $DesktopOwned -ModeFacts $probe) -ceq 'PrepareOobe')
 }

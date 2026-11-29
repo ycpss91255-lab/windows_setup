@@ -30,7 +30,7 @@ function Hide-SetupInitUserPath($Text) {
  }catch{}
  return $value
 }
-# Identity of a same-session Setup process for routing (#495) and diagnosis; lookups of parent and owner are best effort.
+# Identity of a same-session Setup process, recorded for diagnosis only (#495: not yet confirmed on a device, never used to allow); lookups of parent and owner are best effort.
 function Get-SetupInitProcessIdentity {
  param($Process,$Identity)
  $parentName=$null;$ownerSelf=$null;$ownerSystem=$null
@@ -53,12 +53,11 @@ function Get-SetupInitPreparationFacts {
   $setupNames=[string[]]@($processes|Where-Object {$_.Name -in @('setup.exe','setuphost.exe','setupprep.exe','sysprep.exe')}|ForEach-Object {[string]$_.Name}|Sort-Object -Unique)
   $sysprepIds=[int[]]@($processes|Where-Object {$_.Name -eq 'sysprep.exe' -and $null -ne $_.ProcessId}|ForEach-Object {[int]$_.ProcessId}|Where-Object {$_ -gt 0})
   $setupProcesses=@($processes|Where-Object {$_.Name -in @('setup.exe','setuphost.exe','setupprep.exe','sysprep.exe')}|ForEach-Object {Get-SetupInitProcessIdentity -Process $_ -Identity $Identity})
-  $windowsDirectory=[Environment]::GetFolderPath([Environment+SpecialFolder]::Windows)
   $oobe=$oobeNames.Count -gt 0
   $setupBusy=$setupNames.Count -gt 0
   $localBuiltin=$false
   if($Identity.Sid -match '-500$'){$user=Get-LocalUser -SID $Identity.UserSID -ErrorAction Stop;$localBuiltin=([string]$user.SID -eq $Identity.Sid)}
-  return @{ReadSucceeded=$true;Build=[int]$os.BuildNumber;ProductType=[int]$os.ProductType;IsWinPE=[bool](Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT' -ErrorAction Stop);OobeApiSucceeded=$completion.Succeeded;OobeComplete=$completion.Complete;SetupInProgress=$setup.SystemSetupInProgress;OobeInProgress=$setup.OOBEInProgress;OobeProcessInSession=$oobe;SetupProcessInSession=$setupBusy;OobeProcessNames=$oobeNames;SetupProcessNames=$setupNames;SysprepProcessIds=$sysprepIds;SetupProcesses=$setupProcesses;WindowsDirectory=$windowsDirectory;ProfileMatches=[bool]$profileMatches;LocalBuiltin=[bool]$localBuiltin}
+  return @{ReadSucceeded=$true;Build=[int]$os.BuildNumber;ProductType=[int]$os.ProductType;IsWinPE=[bool](Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT' -ErrorAction Stop);OobeApiSucceeded=$completion.Succeeded;OobeComplete=$completion.Complete;SetupInProgress=$setup.SystemSetupInProgress;OobeInProgress=$setup.OOBEInProgress;OobeProcessInSession=$oobe;SetupProcessInSession=$setupBusy;OobeProcessNames=$oobeNames;SetupProcessNames=$setupNames;SysprepProcessIds=$sysprepIds;SetupProcesses=$setupProcesses;ProfileMatches=[bool]$profileMatches;LocalBuiltin=[bool]$localBuiltin}
  }catch{return @{ReadSucceeded=$false}}
 }
 # Asks the Audit-mode Sysprep dialog window to close (same as Cancel); never force-kills a process that may be working.
@@ -120,7 +119,7 @@ $sid=$context.Sid
 if($ExpectedUserSID -and $ExpectedUserSID -ne $sid){throw '提權後帳號已改變，請使用原帳號的管理員權限。'}
 $admin=$context.IsAdministrator;$imageState=$context.ImageState;$desktopOwned=$context.DesktopOwned
 $route=Get-InitRoute -Sid $sid -ImageState $imageState -IsAdministrator $admin -DesktopOwned $desktopOwned -ModeFacts $context.ModeFacts
-$sysprepClosed=$false;$rechecks=0;$recheckLimit=6;$recheckSeconds=5
+$sysprepClosed=$false;$rechecks=0;$recheckLimit=30;$recheckSeconds=10
 while($route -eq 'RejectUnknownSetupState'){
  if(-not $sysprepClosed -and (Test-InitSysprepDialogOnlyBlocker -Sid $sid -ImageState $imageState -IsAdministrator $admin -DesktopOwned $desktopOwned -ModeFacts $context.ModeFacts)){
   if(-not (Close-SetupInitSysprepDialog -ProcessIds $context.ModeFacts.SysprepProcessIds)){
@@ -130,7 +129,8 @@ while($route -eq 'RejectUnknownSetupState'){
   Write-Host '已關閉稽核模式自動開啟的 Sysprep（系統準備工具）對話框，重新確認狀態。'
   $sysprepClosed=$true
  }elseif($rechecks -lt $recheckLimit -and (Test-InitTransientSetupBlocker -Sid $sid -ImageState $imageState -IsAdministrator $admin -DesktopOwned $desktopOwned -ModeFacts $context.ModeFacts)){
-  if($rechecks -eq 0){Write-Host ('同一工作階段仍有安裝或 OOBE 程序，可能是開機初期仍在收尾；每 '+$recheckSeconds+' 秒重新檢查，最多 '+$recheckLimit+' 次。')}
+  $waitedSeconds=$rechecks*$recheckSeconds
+  Write-Host ('同一工作階段仍有安裝或 OOBE 程序（'+(Format-InitProcessNames (@($context.ModeFacts.SetupProcessNames)+@($context.ModeFacts.OobeProcessNames)))+'），可能仍在收尾；已等待 '+$waitedSeconds+' 秒，剩餘約 '+($recheckLimit*$recheckSeconds-$waitedSeconds)+' 秒，每 '+$recheckSeconds+' 秒重新檢查。按 Ctrl+C 可中止，不會變更設定。')
   Start-Sleep -Seconds $recheckSeconds
   $rechecks++
  }else{break}
