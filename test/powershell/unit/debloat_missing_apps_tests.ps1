@@ -10,6 +10,7 @@ function Remove-AppxPackage {param($Package,[switch]$AllUsers) if(-not $AllUsers
 function Remove-AppxProvisionedPackage {param($PackageName,[switch]$Online) if(-not $Online){throw 'online required'};$script:removed+=('provisioned:'+ $PackageName);if($script:fail -eq 'remove_provisioned'){throw 'fixture remove failed'}}
 function Invoke-SetupDebloatNative {throw 'real process forbidden'}
 function Invoke-SetupDebloatOneDrive {throw 'real OneDrive forbidden'}
+function Wait-SetupDebloatRetry {param([int]$Seconds) $script:waits++}
 function Get-Item {throw 'real registry forbidden'}
 function New-Package([string]$Name,[string]$Version,[bool]$Bundle){[pscustomobject]@{Name=$Name;PackageFullName=($Name+'_'+$Version+'_x64__fixture');PackageFamilyName=($Name+'_fixture');IsBundle=$Bundle}}
 $target='Microsoft.Copilot';$bundle=New-Package $target '1.0.0.0' $true;$bundle.PackageFullName=$target+'_1.0.0.0_neutral_~_fixture';$main=New-Package $target '1.0.0.0' $false

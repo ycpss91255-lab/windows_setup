@@ -52,15 +52,46 @@ function Test-SetupDebloatPackageIdentity {
  $parts=$Package.PackageFullName.Split('_')
  return ($parts.Count -eq 5 -and $Package.PackageFamilyName -ceq ($Id+'_'+$parts[4]))
 }
+function Wait-SetupDebloatRetry {param([int]$Seconds) Start-Sleep -Seconds $Seconds}
+function Remove-SetupDebloatProvisionedPackage {
+ param([Parameter(Mandatory=$true)][string]$Id,[Parameter(Mandatory=$true)][string]$PackageName,[int]$MaxAttempts=3,[int]$DelaySeconds=5)
+ # A failed removal is only accepted when a fresh read no longer lists the app; the message text is not trusted.
+ $last=''
+ for($attempt=1;$attempt -le $MaxAttempts;$attempt++){
+  try{Remove-AppxProvisionedPackage -Online -PackageName $PackageName -ErrorAction Stop|Out-Null;return [pscustomobject]@{Error='';Note=''}}catch{$last=$_.Exception.Message}
+  try{$present=@(Get-AppxProvisionedPackage -Online -ErrorAction Stop|Where-Object {$_.PackageName -ceq $PackageName -or $_.DisplayName -ceq $Id}).Count -gt 0}
+  catch{return [pscustomobject]@{Error=($Id+' 預佈建套件移除失敗：'+$last+'；重新讀取預佈建清單失敗：'+$_.Exception.Message);Note=''}}
+  if(-not $present){return [pscustomobject]@{Error='';Note=($Id+' 預佈建套件移除回報「'+$last.Trim()+'」，重新讀取確認已不在預佈建清單，視為已移除。')}}
+  if($attempt -lt $MaxAttempts){Wait-SetupDebloatRetry -Seconds $DelaySeconds}
+ }
+ [pscustomobject]@{Error=($Id+' 預佈建套件移除失敗：'+$last+'（已嘗試 '+$MaxAttempts+' 次，重新讀取仍在預佈建清單）');Note=''}
+}
+function Remove-SetupDebloatInstalledAfterProvisioning {
+ param([Parameter(Mandatory=$true)][string]$Id,[int]$MaxAttempts=3,[int]$DelaySeconds=5)
+ # Provisioning work can (re)register the app for signed-in users, so re-query instead of trusting the first snapshot.
+ for($attempt=0;$attempt -le $MaxAttempts;$attempt++){
+  try{$packages=@(Get-AppxPackage -AllUsers -PackageTypeFilter Main,Bundle -ErrorAction Stop|Where-Object {$_.Name -ceq $Id})}catch{return @($Id+' 預佈建處理後重新查詢已安裝套件失敗：'+$_.Exception.Message)}
+  if(-not $packages.Count){return @()}
+  if($attempt -eq $MaxAttempts){return @($Id+' 已安裝套件重試移除 '+$MaxAttempts+' 次後仍存在')}
+  if(@($packages|Where-Object {-not (Test-SetupDebloatPackageIdentity -Package $_ -Id $Id)}).Count){return @($Id+' 重新查詢的套件身分不符')}
+  if($attempt){Wait-SetupDebloatRetry -Seconds $DelaySeconds}
+  # Bundles first; their children are re-read on the next pass.
+  $batch=if(@($packages|Where-Object IsBundle).Count){@($packages|Where-Object IsBundle)}else{$packages}
+  foreach($name in @($batch|ForEach-Object PackageFullName|Select-Object -Unique)){
+   try{Remove-AppxPackage -Package $name -AllUsers -ErrorAction Stop|Out-Null}catch{return @($Id+' 已安裝套件移除失敗：'+$_.Exception.Message)}
+  }
+ }
+}
 function Invoke-SetupDebloatMissingApps {
  param([Parameter(Mandatory=$true)][string[]]$AppIds)
  $allowed=@('Microsoft.Copilot','Microsoft.GamingServices','Microsoft.Edge.GameAssist')
  if(-not $AppIds.Count -or @($AppIds|Where-Object {$_ -cnotin $allowed}).Count -or @($AppIds|Select-Object -Unique).Count -ne $AppIds.Count){throw '不允許的清理目標。'}
- $errors=New-Object System.Collections.Generic.List[string]
+ $errors=New-Object System.Collections.Generic.List[string];$notes=New-Object System.Collections.Generic.List[string]
  try{$installed=@(Get-AppxPackage -AllUsers -PackageTypeFilter Main,Bundle -ErrorAction Stop)}catch{$errors.Add('讀取已安裝套件失敗：'+$_.Exception.Message);$installed=@()}
  try{$provisioned=@(Get-AppxProvisionedPackage -Online -ErrorAction Stop)}catch{$errors.Add('讀取預佈建套件失敗：'+$_.Exception.Message);$provisioned=@()}
- if($errors.Count){return [pscustomobject]@{Success=$false;Targets=$AppIds;Errors=@($errors.ToArray())}}
+ if($errors.Count){return [pscustomobject]@{Success=$false;Targets=$AppIds;Errors=@($errors.ToArray());Notes=@()}}
  foreach($id in $AppIds){
+  $errorsBefore=$errors.Count
   $selectedPackages=@($installed|Where-Object {$_.Name -ceq $id});$provisionedMatches=@($provisioned|Where-Object {$_.DisplayName -ceq $id});$invalid=$false
   foreach($pkg in $selectedPackages){if(-not (Test-SetupDebloatPackageIdentity -Package $pkg -Id $id)){$invalid=$true}}
   foreach($pkg in $provisionedMatches){if($pkg.PackageName -isnot [string] -or $pkg.PackageName -cnotmatch ('^'+[regex]::Escape($id)+'_[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+_[A-Za-z0-9]+_[A-Za-z0-9.~-]*_[A-Za-z0-9]+$')){$invalid=$true}}
@@ -87,10 +118,13 @@ function Invoke-SetupDebloatMissingApps {
   $done=@{}
   foreach($pkg in $provisionedMatches){
    if($done.ContainsKey($pkg.PackageName)){continue};$done[$pkg.PackageName]=$true
-   try{Remove-AppxProvisionedPackage -Online -PackageName $pkg.PackageName -ErrorAction Stop|Out-Null}catch{$errors.Add($id+' 預佈建套件移除失敗：'+$_.Exception.Message)}
+   $outcome=Remove-SetupDebloatProvisionedPackage -Id $id -PackageName $pkg.PackageName
+   if($outcome.Error){$errors.Add($outcome.Error)}
+   if($outcome.Note){$notes.Add($outcome.Note)}
   }
+  if($provisionedMatches.Count -and $errors.Count -eq $errorsBefore){foreach($e in @(Remove-SetupDebloatInstalledAfterProvisioning -Id $id)){$errors.Add($e)}}
  }
- [pscustomobject]@{Success=($errors.Count -eq 0);Targets=$AppIds;Errors=@($errors.ToArray())}
+ [pscustomobject]@{Success=($errors.Count -eq 0);Targets=$AppIds;Errors=@($errors.ToArray());Notes=@($notes.ToArray())}
 }
 function Invoke-SetupDebloat {
  param([Parameter(Mandatory=$true)][string]$ModuleRoot,[switch]$VerifyOnly,[string]$VerificationRunId,[string]$ReportPath=(Join-Path $env:ProgramData 'NUC8-Setup/Debloat-Result.json'))
