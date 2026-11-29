@@ -236,29 +236,34 @@ function Get-SetupDriverPublishedSigner {
   return [string]$signer[0].InnerText
  }catch{return $null}
 }
+function Get-SetupDriverLiveOverlay {
+ # 以 DEVPKEY 即時屬性取代盤點列的版本與供應商；讀不到即時屬性時回傳 $null，由呼叫端沿用原盤點列。
+ param([Parameter(Mandatory=$true)]$Device)
+ $live=Get-SetupDriverLiveDriverProperty -InstanceId ([string]$Device.InstanceId)
+ if(-not $live){return $null}
+ $device=$Device.PSObject.Copy();$device.DriverVersion=[string]$live.DriverVersion;$device.DriverProvider=[string]$live.DriverProvider
+ $bound=$true
+ # CIM 的簽章欄位在新列出現前為空；此時改以 pnputil 的簽署者名稱判定，且只接受既有 CAT 規則的發行者。
+ if($device.PSObject.Properties['DriverSignatureKnown'] -and -not $device.DriverSignatureKnown){
+  $bound=$false
+  if($live.InfPath){
+   $signer=Get-SetupDriverPublishedSigner -PublishedName ([string]$live.InfPath)
+   $device.DriverSigned=($signer -ieq 'Microsoft Windows Hardware Compatibility Publisher')
+   $bound=-not [string]::IsNullOrEmpty([string]$signer)
+   # Windows 內建驅動（INF 不是 oemNN.inf）不在 pnputil /enum-drivers 清單內；供應商為 Microsoft 時視為已由系統簽章，
+   # 讓計畫走既有的「原廠目標取代通用驅動」安裝路徑，安裝後仍以 pnputil 簽署者嚴格讀回。
+   if(-not $bound -and [string]$live.InfPath -notmatch '^oem\d+\.inf$' -and [string]$live.DriverProvider -ceq 'Microsoft'){$device.DriverSigned=$true;$bound=$true}
+  }
+ }
+ Add-Member -InputObject $device -NotePropertyName LiveBound -NotePropertyValue $bound -Force
+ return $device
+}
 function Get-SetupDriverLiveDevices {
  param([Parameter(Mandatory=$true)]$Target,[string[]]$InstanceId=@(),[switch]$UnsignedUnknown)
  @(Get-SetupDriverDeviceInventory -Targets @($Target)|ForEach-Object{
-  $device=$_;$live=$null
+  $device=$_
   $wanted=($device.InstanceId -in $InstanceId) -or ($UnsignedUnknown -and $device.PSObject.Properties['DriverSignatureKnown'] -and -not $device.DriverSignatureKnown)
-  if($wanted){$live=Get-SetupDriverLiveDriverProperty -InstanceId ([string]$device.InstanceId)}
-  if($live){
-   $device=$device.PSObject.Copy();$device.DriverVersion=[string]$live.DriverVersion;$device.DriverProvider=[string]$live.DriverProvider
-   $bound=$true
-   # CIM 的簽章欄位在新列出現前為空；此時改以 pnputil 的簽署者名稱判定，且只接受既有 CAT 規則的發行者。
-   if($device.PSObject.Properties['DriverSignatureKnown'] -and -not $device.DriverSignatureKnown){
-    $bound=$false
-    if($live.InfPath){
-     $signer=Get-SetupDriverPublishedSigner -PublishedName ([string]$live.InfPath)
-     $device.DriverSigned=($signer -ieq 'Microsoft Windows Hardware Compatibility Publisher')
-     $bound=-not [string]::IsNullOrEmpty([string]$signer)
-     # Windows 內建驅動（INF 不是 oemNN.inf）不在 pnputil /enum-drivers 清單內；供應商為 Microsoft 時視為已由系統簽章，
-     # 讓計畫走既有的「原廠目標取代通用驅動」安裝路徑，安裝後仍以 pnputil 簽署者嚴格讀回。
-     if(-not $bound -and [string]$live.InfPath -notmatch '^oem\d+\.inf$' -and [string]$live.DriverProvider -ceq 'Microsoft'){$device.DriverSigned=$true;$bound=$true}
-    }
-   }
-   Add-Member -InputObject $device -NotePropertyName LiveBound -NotePropertyValue $bound -Force
-  }
+  if($wanted){$overlay=Get-SetupDriverLiveOverlay -Device $device;if($overlay){$device=$overlay}}
   $device
  })
 }

@@ -136,31 +136,80 @@ function Remove-SetupResumeRegistration {
  if(-not $KeepFiles){try{Remove-SetupResumeTree $Paths.Root}catch{$errors+=('本機暫存未清除：'+$_.Exception.Message)}}
  if($errors.Count){throw ($errors -join '；')}
 }
+function Get-SetupResumeRegistrationRecordPath {
+ param([Parameter(Mandatory=$true)][string]$ResultPath)
+ return Join-Path (Split-Path -Parent $ResultPath) 'ResumeRegistration-Result.json'
+}
+function Write-SetupResumeRegistrationRecord {
+ # 登記結果寫在本輪 Setup-Result.json 旁，畫面關閉或轉錄結束後仍可追查。
+ param([Parameter(Mandatory=$true)][string]$Path,[Parameter(Mandatory=$true)]$Value)
+ try{([pscustomobject]$Value)|ConvertTo-Json -Depth 5|Set-Content -LiteralPath $Path -Encoding UTF8 -ErrorAction Stop}catch{Write-Warning ('重開後驗收登記結果未寫入：'+$_.Exception.Message)}
+}
+function Test-SetupResumeTransientError {
+ # 檔案暫時被占用、存取暫時被拒或排程服務暫時失敗才重試；本工具自己判定的不符一律不重試。
+ param($Exception)
+ $current=$Exception
+ while($null -ne $current){
+  if($current -is [IO.IOException] -or $current -is [UnauthorizedAccessException] -or $current -is [TimeoutException] -or $current -is [Runtime.InteropServices.COMException] -or $current.GetType().FullName -ceq 'Microsoft.Management.Infrastructure.CimException'){return $true}
+  $current=$current.InnerException
+ }
+ return $false
+}
 function Invoke-SetupResumeRegistration {
- # 一鍵流程結束時呼叫；本輪結果必須是同機、同帳號、本輪產生。失敗只提示，不覆蓋本輪原本的結果。
- param([Parameter(Mandatory=$true)][string]$PackageRoot,$Hardware,[Parameter(Mandatory=$true)][datetime]$StartedAt,[string]$ResultPath=(Resolve-NucPath 'Setup-Result.json'),[string]$CommonDataRoot=$env:ProgramData)
+ # 一鍵流程結束時呼叫；本輪結果必須是同機、同帳號、本輪產生。失敗只提示並記錄，不覆蓋本輪原本的結果。
+ param([Parameter(Mandatory=$true)][string]$PackageRoot,$Hardware,[Parameter(Mandatory=$true)][datetime]$StartedAt,[string]$ResultPath=(Resolve-NucPath 'Setup-Result.json'),[string]$CommonDataRoot=$env:ProgramData,[ValidateRange(1,5)][int]$MaxAttempts=3,[ValidateRange(0,60)][int]$RetryDelaySeconds=5)
  $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
  $paths=Get-SetupResumePaths -CommonDataRoot $CommonDataRoot
- try{
-  if(Test-SetupResumeRuntime -PackageRoot $PackageRoot){throw '目前就在本機續跑位置執行，不重新登記。'}
-  if(-not(Test-Path -LiteralPath $ResultPath -PathType Leaf)){throw '本輪沒有產生 Setup-Result.json。'}
-  $saved=Get-Content -LiteralPath $ResultPath -Raw -Encoding UTF8|ConvertFrom-Json
-  $completed=[datetime]::MinValue
-  if($saved.Computer -cne $env:COMPUTERNAME -or $saved.UserSID -cne $sid -or -not [datetime]::TryParse([string]$saved.CompletedAt,[ref]$completed) -or $completed -lt $StartedAt){throw 'Setup-Result.json 不是本輪、同機、同帳號的結果。'}
-  $existing=@(Get-ScheduledTask -TaskName $script:SetupResumeTaskName -ErrorAction SilentlyContinue)
-  if($existing.Count -and -not(Test-SetupResumeTaskOwned -Task $existing[0] -Paths $paths)){throw '已有同名排程不是本工具登記的重開後驗收，拒絕覆寫。'}
-  $published=Publish-SetupResumeRuntime -PackageRoot $PackageRoot -UserSid $sid -Computer $env:COMPUTERNAME -ResultPath $ResultPath -Hardware $Hardware -CommonDataRoot $CommonDataRoot
-  Register-SetupResumeTask -Paths $published.Paths -UserSid $sid -ManifestSha256 $published.ManifestSHA256
-  Write-Host '請手動重新開機；自動登入進入桌面後，會自動開啟一個終端機執行重開後驗收，不需再輸入資訊。' -ForegroundColor Green
-  Write-Host ('已複製續跑必需的 '+$published.FileCount+' 個檔案到本機（不含驅動封存檔）；之後拔除工具包或驅動包仍可驗收，報告寫在 '+$published.Paths.Reports+'。')
-  return [pscustomobject]@{Registered=$true;Paths=$published.Paths;ManifestSHA256=$published.ManifestSHA256;Error=''}
- }catch{
-  $message=$_.Exception.Message
-  Write-Warning ('未登記重開後自動驗收：'+$message)
-  if(-not $message.StartsWith('已有同名排程')){try{Remove-SetupResumeRegistration -Paths $paths}catch{Write-Warning ('未完成的登記未清除：'+$_.Exception.Message)}}
-  Write-Host '請手動重新開機，再從工具包執行 windows.cmd -AfterRestart 檢查及繼續更新。'
-  return [pscustomobject]@{Registered=$false;Paths=$paths;ManifestSHA256='';Error=$message}
+ $recordPath=Get-SetupResumeRegistrationRecordPath -ResultPath $ResultPath
+ $record=[ordered]@{Status='InProgress';Registered=$false;Computer=$env:COMPUTERNAME;StartedAt=(Get-Date).ToString('o');CompletedAt='';Attempts=0;MaxAttempts=$MaxAttempts;Errors=@();Error='';ErrorType='';Cleanup='';FileCount=0;ResumeRoot=$paths.Root}
+ Write-Host '正在登記重開後自動驗收並複製本機續跑檔案；完成前請勿關閉視窗或重新開機…' -ForegroundColor Cyan
+ Write-SetupResumeRegistrationRecord -Path $recordPath -Value $record
+ $failure=$null;$published=$null;$errors=@()
+ for($attempt=1;$attempt -le $MaxAttempts;$attempt++){
+  # 每次嘗試開始與失敗後都寫回結果檔，等待重試時被關窗或重開也留得下目前次數與原因。
+  $record.Attempts=$attempt;$record.Errors=$errors
+  Write-SetupResumeRegistrationRecord -Path $recordPath -Value $record
+  try{
+   if(Test-SetupResumeRuntime -PackageRoot $PackageRoot){throw '目前就在本機續跑位置執行，不重新登記。'}
+   if(-not(Test-Path -LiteralPath $ResultPath -PathType Leaf)){throw '本輪沒有產生 Setup-Result.json。'}
+   $saved=Get-Content -LiteralPath $ResultPath -Raw -Encoding UTF8|ConvertFrom-Json
+   $completed=[datetime]::MinValue
+   if($saved.Computer -cne $env:COMPUTERNAME -or $saved.UserSID -cne $sid -or -not [datetime]::TryParse([string]$saved.CompletedAt,[ref]$completed) -or $completed -lt $StartedAt){throw 'Setup-Result.json 不是本輪、同機、同帳號的結果。'}
+   $existing=@(Get-ScheduledTask -TaskName $script:SetupResumeTaskName -ErrorAction SilentlyContinue)
+   if($existing.Count -and -not(Test-SetupResumeTaskOwned -Task $existing[0] -Paths $paths)){throw '已有同名排程不是本工具登記的重開後驗收，拒絕覆寫。'}
+   $published=Publish-SetupResumeRuntime -PackageRoot $PackageRoot -UserSid $sid -Computer $env:COMPUTERNAME -ResultPath $ResultPath -Hardware $Hardware -CommonDataRoot $CommonDataRoot
+   Register-SetupResumeTask -Paths $published.Paths -UserSid $sid -ManifestSha256 $published.ManifestSHA256
+   $failure=$null
+   break
+  }catch{
+   $failure=$_.Exception
+   $errors+=('第 '+$attempt+' 次：'+$failure.GetType().FullName+'：'+$failure.Message)
+   $record.Errors=$errors
+   Write-SetupResumeRegistrationRecord -Path $recordPath -Value $record
+   if($attempt -ge $MaxAttempts -or -not(Test-SetupResumeTransientError $failure)){break}
+   Write-Warning ('登記重開後自動驗收遇到暫時性錯誤，'+$RetryDelaySeconds+' 秒後重試（'+$attempt+'/'+$MaxAttempts+'）：'+$failure.Message)
+   Start-Sleep -Seconds $RetryDelaySeconds
+  }
  }
+ $record.Errors=$errors
+ if($null -eq $failure){
+  $record.Status='Registered';$record.Registered=$true;$record.Cleanup='NotNeeded';$record.FileCount=$published.FileCount;$record.CompletedAt=(Get-Date).ToString('o')
+  Write-SetupResumeRegistrationRecord -Path $recordPath -Value $record
+  Write-Host ('已登記重開後自動驗收（第 '+$record.Attempts+' 次嘗試成功）。請手動重新開機；自動登入進入桌面後，會自動開啟一個終端機執行重開後驗收，不需再輸入資訊。') -ForegroundColor Green
+  Write-Host ('已複製續跑必需的 '+$published.FileCount+' 個檔案到本機（不含驅動封存檔）；之後拔除工具包或驅動包仍可驗收，報告寫在 '+$published.Paths.Reports+'。')
+  return [pscustomobject]@{Registered=$true;Paths=$published.Paths;ManifestSHA256=$published.ManifestSHA256;Error='';Attempts=$record.Attempts;Cleanup=$record.Cleanup;RecordPath=$recordPath}
+ }
+ $message=$failure.Message
+ Write-Warning ('未登記重開後自動驗收：'+$message)
+ if($message.StartsWith('已有同名排程')){$record.Cleanup='Skipped：同名排程不是本工具登記，未移除任何排程或檔案'}
+ else{
+  try{Remove-SetupResumeRegistration -Paths $paths;$record.Cleanup='Removed'}
+  catch{$record.Cleanup='Kept：'+$_.Exception.Message;Write-Warning ('未完成的登記未清除：'+$_.Exception.Message)}
+ }
+ $record.Status='Failed';$record.Error=$message;$record.ErrorType=$failure.GetType().FullName;$record.CompletedAt=(Get-Date).ToString('o')
+ Write-SetupResumeRegistrationRecord -Path $recordPath -Value $record
+ Write-Host ('登記結果與清除狀態已寫入 '+$recordPath+'。請手動重新開機，再從工具包執行 windows.cmd -AfterRestart 檢查及繼續更新。')
+ return [pscustomobject]@{Registered=$false;Paths=$paths;ManifestSHA256='';Error=$message;Attempts=$record.Attempts;Cleanup=$record.Cleanup;RecordPath=$recordPath}
 }
 function Step-SetupResumeAttempt {
  # 先記次數再做任何檢查，雜湊不符或中途當掉也不會無限重跑。

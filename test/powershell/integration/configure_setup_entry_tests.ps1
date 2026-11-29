@@ -40,10 +40,16 @@ Add-FixtureEvent 'prereq'
 if($env:FIXTURE_FAIL -eq 'prereq'){throw 'fixture prereq failure'}
 '@,$utf)
 [IO.File]::WriteAllText((Join-Path $core 'configuration_library.ps1'),@'
-function Invoke-SetupConfiguration {param($Hardware,$UserName,$AutoLogonPassword,$DriverPackagePath,$ConfirmedBoard,$ConfirmationComputer,[switch]$NonInteractive)
+function Invoke-SetupConfiguration {param($Hardware,$UserName,$AutoLogonPassword,$DriverPackagePath,$ConfirmedBoard,$ConfirmationComputer,[scriptblock]$Completion,[switch]$NonInteractive)
  Add-FixtureEvent 'configuration'
- if($env:FIXTURE_FAIL -eq 'configuration'){throw 'fixture configuration failure'}
- @{User=$UserName;PasswordMatches=($AutoLogonPassword -ceq 'fixture-secret');Driver=$DriverPackagePath;Board=$ConfirmedBoard;Computer=$ConfirmationComputer;NonInteractive=$NonInteractive.IsPresent}|ConvertTo-Json -Compress|Set-Content -LiteralPath (Join-Path $env:FIXTURE_LOG 'configuration.json') -Encoding UTF8
+ try{
+  if($env:FIXTURE_FAIL -eq 'configuration'){throw 'fixture configuration failure'}
+  @{User=$UserName;PasswordMatches=($AutoLogonPassword -ceq 'fixture-secret');Driver=$DriverPackagePath;Board=$ConfirmedBoard;Computer=$ConfirmationComputer;NonInteractive=$NonInteractive.IsPresent}|ConvertTo-Json -Compress|Set-Content -LiteralPath (Join-Path $env:FIXTURE_LOG 'configuration.json') -Encoding UTF8
+ }finally{
+  # 真實流程在這裡結束轉錄；結束前處理必須先執行，登記結果才會留在 Setup log。
+  if($Completion -and $env:FIXTURE_SKIP_COMPLETION -ne 'true'){& $Completion}
+  Add-FixtureEvent 'transcript_end'
+ }
 }
 '@,$utf)
 $wrapper=Join-Path $fixture 'wrapper.ps1'
@@ -80,9 +86,9 @@ $oldTemp=$env:TEMP;$oldTmp=$env:TMP;$oldProgram=$env:ProgramData;$oldLog=$env:FI
 try{
  $env:TEMP=$fixture;$env:TMP=$fixture;$env:ProgramData=$program;$env:FIXTURE_LOG=$logs
  foreach($entry in @($canonical,$legacy)){
-  foreach($case in @('admin','sid','elevation','prereq','configuration','user_mismatch','driver_empty','driver_omitted')){
+  foreach($case in @('admin','sid','elevation','prereq','configuration','user_mismatch','driver_empty','driver_omitted','no_completion')){
    foreach($file in @('events.txt','elevation.txt','configuration.json','identity.txt')){$target=Join-Path $logs $file;if(Test-Path -LiteralPath $target){[IO.File]::Delete($target)}}
-   $env:FIXTURE_ADMIN=if($case -eq 'elevation'){'false'}else{'true'};$env:FIXTURE_FAIL=if($case -in @('prereq','configuration')){$case}else{''}
+   $env:FIXTURE_ADMIN=if($case -eq 'elevation'){'false'}else{'true'};$env:FIXTURE_FAIL=if($case -in @('prereq','configuration')){$case}else{''};$env:FIXTURE_SKIP_COMPLETION=if($case -eq 'no_completion'){'true'}else{''}
    $sid=if($case -eq 'sid'){'other-sid'}else{'fixture-sid'};$driver=Join-Path $fixture "driver ' 中文";$output=Join-Path $logs 'child.log'
    $user=if($case -eq 'user_mismatch'){$env:USERNAME+'_other'}else{$env:USERNAME};if($case -in @('driver_empty','driver_omitted')){$driver=''}
    $env:FIXTURE_DRIVER=$driver;$arguments=@('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$wrapper,'-Entry',$entry,'-Sid',$sid,'-Board','board','-Computer','computer','-User',$user,'-NonInteractive');if($case -eq 'driver_omitted'){$arguments+='-OmitDriver'}
@@ -102,7 +108,7 @@ try{
    if($case -in @('prereq','configuration')){
     Assert ($exit -ne 0 -and $childText.Contains('fixture '+$case+' failure') -and -not(Test-Path $data)) ('fixture failure propagates '+$case)
     $failedOrder=@(Get-Content -LiteralPath $events) -join ','
-    if($case -eq 'configuration'){Assert ($failedOrder -ceq 'reports,hardware,checkpoint,prereq,configuration,resume') '設定中途失敗仍登記重開後自動驗收'}
+    if($case -eq 'configuration'){Assert ($failedOrder -ceq 'reports,hardware,checkpoint,prereq,configuration,resume,transcript_end') '設定中途失敗仍在轉錄結束前登記重開後自動驗收'}
     else{Assert (-not $failedOrder.Contains('resume')) '前置檢查失敗不登記重開後自動驗收'}
     continue
    }
@@ -111,7 +117,8 @@ try{
    $result=Get-Content -LiteralPath $data -Raw|ConvertFrom-Json;$order=@(Get-Content -LiteralPath $events)
    $driverMatches=if($driver){SamePath $result.Driver $driver}else{[string]::IsNullOrEmpty($result.Driver)}
    Assert ($result.User -ceq $env:USERNAME -and $result.PasswordMatches -and $driverMatches -and $result.Board -ceq 'board' -and $result.Computer -ceq 'computer' -and $result.NonInteractive) 'admin arguments reach fixed fake unchanged'
-   Assert (($order -join ',') -ceq 'reports,hardware,checkpoint,prereq,configuration,resume') 'fixture effects retain order and count; resume registration runs once after configuration'
+   $expectedOrder=if($case -eq 'no_completion'){'reports,hardware,checkpoint,prereq,configuration,transcript_end,resume'}else{'reports,hardware,checkpoint,prereq,configuration,resume,transcript_end'}
+   Assert (($order -join ',') -ceq $expectedOrder) ('fixture effects retain order and count; resume registration runs once inside the transcript '+$case)
   }
  }
  $mapping=Get-Content -LiteralPath (Join-Path $root 'core/paths.json') -Raw|ConvertFrom-Json
