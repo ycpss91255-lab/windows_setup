@@ -9,7 +9,7 @@ import (
 )
 
 // checkMainlineEvent 以指定事件核對 base 之後、以 head 為頂端的主線範圍，讓同一張案例表
-// 對佇列與 main push 得到相同結論。呼叫端須已切換至 head。
+// 對佇列、main push 與歷史掃描（tag、main 手動執行，main 即 head）得到相同結論。呼叫端須已切換至 head。
 // frozen 為固定清單中的其他 head，與 anchor 一樣排除在檢查範圍外。
 func checkMainlineEvent(repo, kind, base, head, anchor string, frozen ...string) error {
 	roots := append([]string{anchor}, frozen...)
@@ -21,14 +21,16 @@ func checkMainlineEvent(repo, kind, base, head, anchor string, frozen ...string)
 	case "push_main":
 		raw := fmt.Sprintf(`{"repository":{"full_name":"%s"},"ref":"refs/heads/main","before":"%s","after":"%s"}`, fixedRepository, base, head)
 		return checkEventInRepository(repo, "push", "refs/heads/main", head, "", []byte(raw), anchor, roots)
+	case "tag", "dispatch_main":
+		return checkHistoryEvent(repo, kind, head, head, anchor, frozen...)
 	default:
 		return fmt.Errorf("unsupported fixture event: %s", kind)
 	}
 }
 
-var mainlineEvents = []string{"merge_group", "push_main"}
+var mainlineEvents = []string{"merge_group", "push_main", "tag", "dispatch_main"}
 
-// TestMergeGroupSyncMainMerge 驗證合併佇列與 main push 範圍內的 `Merge branch 'main' into <分支>`：
+// TestMergeGroupSyncMainMerge 驗證合併佇列、main push 與歷史掃描範圍內的 `Merge branch 'main' into <分支>`：
 // 分支名稱須由佇列合併提交（其 PR head 已由 API 核對為本倉庫）背書，並套用與 PR 階段相同的結構核對。
 func TestMergeGroupSyncMainMerge(t *testing.T) {
 	repo := t.TempDir()
@@ -88,6 +90,12 @@ func TestMergeGroupSyncMainMerge(t *testing.T) {
 	extraTree := git("write-tree")
 	git("reset", "--quiet", "--hard")
 	git("clean", "--quiet", "-fd")
+	// PR 分支與主線各自新增內容不同的 c.txt：兩父提交無法無衝突合併，人工解決後的 tree 不被接受。
+	git("switch", "--quiet", "--detach", prOld)
+	write("c.txt", "pr c\n")
+	git("commit", "--quiet", "-m", "功能：另寫 c")
+	prConflict := git("rev-parse", "HEAD")
+	conflicted := merge(git("rev-parse", prConflict+"^{tree}"), []string{prConflict, main1}, syncTitle)
 
 	owner := strings.SplitN(fixedRepository, "/", 2)[0]
 	oldLookup := prHeadLookup
@@ -126,6 +134,7 @@ func TestMergeGroupSyncMainMerge(t *testing.T) {
 		{"second parent is newer than base", merge(treeOf(prOld, future), []string{prOld, future}, syncTitle), "feature/x", fixedRepository, true, false},
 		{"first parent is outside the range", merge(treeOf(main1, root), []string{main1, root}, syncTitle), "feature/x", fixedRepository, true, false},
 		{"merge brings extra content", merge(extraTree, []string{prOld, main1}, syncTitle), "feature/x", fixedRepository, true, false},
+		{"parents conflict and resolution is manual", conflicted, "feature/x", fixedRepository, true, false},
 		{"other English title", merge(treeOf(prOld, main1), []string{prOld, main1}, "Merge branch 'dev' into feature/x"), "feature/x", fixedRepository, true, false},
 	} {
 		for _, kind := range mainlineEvents {
