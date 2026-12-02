@@ -101,7 +101,24 @@ func TestScopedPullRequestKeepsFullGateForOtherEvents(t *testing.T) {
 			t.Fatalf("isolated-tests missing %s", required)
 		}
 	}
-	fullOnly := []string{"執行 Windows PowerShell 5.1 隔離測試", "執行全部 Go 維護工具測試", "驗證手機與桌面報表明細排版", "封裝尚未完成 runtime 覆蓋率的原生證據", "僅保留不可發布的同次原生中介證據七天"}
+	fullStep := strings.Index(isolated, "- name: 執行 Windows PowerShell 5.1 隔離測試\n")
+	if fullStep < 0 {
+		t.Fatal("isolated-tests lost the full-scope PowerShell step")
+	}
+	fullBody := isolated[fullStep+1:]
+	if end := strings.Index(fullBody, "\n      - name: "); end >= 0 {
+		fullBody = fullBody[:end]
+	}
+	fullCommand := false
+	for _, line := range strings.Split(fullBody, "\n") {
+		if strings.TrimSpace(line) == "& .\\script\\test\\run_ci.ps1 -ReportDirectory (Join-Path $env:RUNNER_TEMP 'NUC-CI-Results') -Parallelism 2" {
+			fullCommand = true
+		}
+	}
+	if !fullCommand {
+		t.Fatalf("full-scope isolated-tests must run all suites with -Parallelism 2 like the container and scoped paths:\n%s", fullBody)
+	}
+	fullOnly := []string{"執行 Windows PowerShell 5.1 隔離測試","執行全部 Go 維護工具測試", "驗證手機與桌面報表明細排版", "封裝尚未完成 runtime 覆蓋率的原生證據", "僅保留不可發布的同次原生中介證據七天"}
 	for _, name := range fullOnly {
 		start := strings.Index(isolated, "- name: "+name)
 		if start < 0 {
