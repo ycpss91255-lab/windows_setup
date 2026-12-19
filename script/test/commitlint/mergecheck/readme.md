@@ -5,7 +5,7 @@
 PR 檢查事件的 base、head、實際 merge checkout 與 tree，僅檢查 PR head 的新可達提交，不把 GitHub 合成 checkout 當作使用者提交。main push 必須有可信 before／after 祖先關係。tag 須解析至實際 checkout、位於固定 anchor 之後且為已核對 main 的祖先；anchor 之前的歷史 tag 不由此新檢查回填，直接拒絕。只支援 main 的 workflow_dispatch；`merge_group` 事件須有 `merge_group` 物件：base_ref 為 `refs/heads/main`、head_sha 等於實際 checkout 與 run SHA、workflow ref 等於事件 head_ref 且位於 `gh-readonly-queue/main/`，並且固定 anchor 為 base 的祖先、base 為 group head 的祖先；範圍為 base 之後新增的提交，其中合併提交依佇列合併標題規則檢查。其他未知事件明確拒絕。來源缺失、淺歷史、baseline 物件無法取得、事件身分矛盾均失敗，不縮小驗證集合。
 
 CI 使用完整 checkout，從固定 GitHub HTTPS 來源取得 manifest 每個精確 SHA 所需物件，不跟隨目前 PR 分支；若上游不再提供某物件會停止並需維護者審查。此工具不修改 branch protection、標籤或既有歷史。原有可選 `commit-msg` hook 的單筆訊息檢查保持獨立。
-採用此檢查前已合併至 main 的 `fb7a85067449f316055fe4867318d2037e560455` 標題不符新規則；僅 tag 與 main 手動執行的歷史掃描對該單一提交免除標題檢查。它不是豁免根，祖先與後續提交仍按既定範圍檢查；PR 與 main push 不套用此例外。
+採用此檢查前已合併至 main 的 `fb7a85067449f316055fe4867318d2037e560455` 標題不符新規則；僅 tag 與 main 手動執行的歷史掃描對該單一提交免除標題檢查。另經同意以同樣方式精確豁免兩筆已在 main、不可改寫的合併提交：倉庫改名前 owner 的佇列合併 `0a8362d85337fd898fd2bda2299b37b5bd49d4b0`（#412），以及標題非合併格式的 `a33cd1513e523ca6e4890499ebe8751c07faa58e`（#413）。這三筆都不是豁免根，祖先與後續提交仍按既定範圍檢查；比對為完整小寫 SHA，複製其標題的其他提交仍被拒絕；PR、merge_group 與 main push 不套用此例外。
 
 合併佇列以 GitHub 固定格式產生的 merge commit（標題 `Merge pull request #<n> from <本倉庫 owner>/<head 分支>`）可通過：正文第一行須為中文「領域：結果」PR 標題，第二個父提交必須等於該 PR 目前的 head，且 head 倉庫與分支須與標題一致；以 GitHub API 查詢 PR head，查詢失敗一律拒絕。其他英文合併標題仍拒絕，人工合併的「合併：…」規則與既有歷史豁免不變。
 
