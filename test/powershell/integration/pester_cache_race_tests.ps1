@@ -8,6 +8,7 @@ $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)
 $function=$ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Get-PinnedPester'},$true)|Select-Object -First 1
 Assert ($null -ne $function) '覆蓋率腳本提供固定版本 Pester 的取得函式'
+. (Join-Path $root 'script/docker/download_library.ps1')
 $work=Join-Path $env:TEMP ('pester_race_'+[guid]::NewGuid().ToString('N'))
 $savedTemp=$env:TEMP;$savedTmp=$env:TMP;$savedPackage=$env:WINDOWS_SETUP_PESTER_PACKAGE_PATH
 try{
@@ -26,7 +27,7 @@ try{
  $cacheZip=Join-Path $tempRoot 'windows_setup_pester_6_0_0/pester.zip'
  $script:holder=$null
  # 模擬競爭：下載期間，另一個行程已發布同一個快取檔，而且正在讀取它（不允許寫入或刪除）。
- function Invoke-WebRequest{param($Uri,$OutFile,[switch]$UseBasicParsing)
+ function Invoke-WebRequest{param($Uri,$OutFile,[switch]$UseBasicParsing,$ErrorAction,$TimeoutSec)
   [IO.File]::WriteAllBytes($OutFile,$bytes)
   [void][IO.Directory]::CreateDirectory((Split-Path $cacheZip -Parent))
   [IO.File]::WriteAllBytes($cacheZip,$bytes)
@@ -46,7 +47,7 @@ try{
  # 目標不存在、卻因別的原因無法發布（下載暫存檔被鎖住）時，仍要中止，不可假裝成功。
  Remove-Item -LiteralPath $cacheZip -Force
  $script:lockedDownload=$null
- function Invoke-WebRequest{param($Uri,$OutFile,[switch]$UseBasicParsing)
+ function Invoke-WebRequest{param($Uri,$OutFile,[switch]$UseBasicParsing,$ErrorAction,$TimeoutSec)
   [IO.File]::WriteAllBytes($OutFile,$bytes)
   $script:lockedDownload=[IO.File]::Open($OutFile,'Open','Read','None')
  }
