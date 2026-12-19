@@ -11,6 +11,7 @@ function Get-AppxPackage {param([switch]$AllUsers,$PackageTypeFilter) if(-not $A
 function Get-AppxProvisionedPackage {param([switch]$Online) @()}
 function Remove-AppxPackage {param($Package,[switch]$AllUsers) if(-not $AllUsers){throw 'all users required'};$script:calls+=$Package;if($script:fail -eq 'remove'){throw 'fixture bundle failure'};if($script:fail -ne 'stale'){$script:state=@($script:state|Where-Object {$_.PackageFullName -cne $Package})}}
 function Remove-AppxProvisionedPackage {throw 'unexpected provisioned removal'}
+function Wait-SetupDebloatRetry {param([int]$Seconds)}
 function Get-Item {throw 'registry forbidden'}
 $result=Invoke-SetupDebloatMissingApps -AppIds @($id)
 Assert ($result.Success -and $script:reads -ge 2 -and $script:calls.Count -eq 2 -and $script:calls[0] -ceq $bundle.PackageFullName -and $script:calls[1] -ceq $main.PackageFullName) '不同版本 bundle 完成後重新查詢再處理殘留 main'

@@ -154,6 +154,7 @@
   "Unit.coverage_shard_entry": 0.5,
   "Unit.coverage_wrapper": 0.4,
   "Unit.debloat_bundle_refresh": 0.4,
+  "Unit.debloat_gameassist_replay": 0.8,
   "Unit.debloat_missing_apps": 0.8,
   "Unit.debloat_readback": 2.2,
   "Unit.debloat_vendor_exit": 0.8,
