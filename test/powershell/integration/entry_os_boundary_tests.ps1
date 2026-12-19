@@ -9,6 +9,7 @@ try {
  foreach($name in @('configure_setup.ps1','configure_nuc.ps1','verify_after_restart.ps1','verify_only.ps1')){
   Copy-Item -LiteralPath (Join-Path $root ('core/'+$name)) -Destination $temp
  }
+ Copy-Item -LiteralPath (Join-Path $root 'core/autologon_preflight_library.ps1') -Destination $temp
  [IO.File]::WriteAllText((Join-Path $temp 'entry_os_boundary.ps1'),"function Get-SetupEntryIdentity { return 'fixture-sid' }`nfunction Test-SetupEntryAdministrator { throw 'unexpected admin check' }`nfunction Start-SetupEntryElevated { throw 'unexpected launch' }",$encoding)
  [IO.File]::WriteAllText((Join-Path $temp 'paths.ps1'),"throw 'fixture paths reached'",$encoding)
  foreach($name in @('configure_setup.ps1','configure_nuc.ps1','verify_after_restart.ps1','verify_only.ps1')){

@@ -12,6 +12,7 @@ function Assert([bool]$Value,[string]$Name){Write-Host ('@@ASSERT@@'+(@{Name=$Na
 function Put([string]$Path,[string]$Text){[IO.File]::WriteAllText($Path,$Text,$utf)}
 foreach($name in @('start_windows.ps1','network_preflight_library.ps1','configure_setup.ps1','configuration_library.ps1','verify_after_restart.ps1','after_restart_library.ps1')){Copy-Item -LiteralPath (Join-Path $root ('core/'+$name)) -Destination $core}
 Put (Join-Path $core 'hardware.ps1') ([IO.File]::ReadAllText((Join-Path $root 'core/hardware.ps1'))+"`nfunction Test-SetupInteractiveHost {`$true}`n")
+Put (Join-Path $core 'autologon_preflight_library.ps1') ([IO.File]::ReadAllText((Join-Path $root 'core/autologon_preflight_library.ps1'))+"`nfunction Read-SetupAutoLogonCredential {param(`$UserName)}`n")
 Copy-Item -LiteralPath (Join-Path $root 'drivers') -Destination $package -Recurse
 foreach($name in @('start_pins_policy_library.ps1','start_pins_asset_library.ps1')){Copy-Item -LiteralPath (Join-Path $root ('modules/start_menu/'+$name)) -Destination $stub}
 Put (Join-Path $core 'entry_os_boundary.ps1') @'

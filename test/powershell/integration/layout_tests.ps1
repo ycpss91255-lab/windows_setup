@@ -92,6 +92,7 @@ Copy-Item -LiteralPath (Join-Path $PackageRoot 'core\start_windows.ps1') -Destin
 Copy-Item -LiteralPath (Join-Path $PackageRoot 'drivers') -Destination (Split-Path $fixture -Parent) -Recurse
 Copy-Item -LiteralPath (Join-Path $PackageRoot 'core/hardware.ps1') -Destination (Join-Path $fixture 'hardware.ps1')
 Copy-Item -LiteralPath (Join-Path $PackageRoot 'core/network_preflight_library.ps1') -Destination (Join-Path $fixture 'network_preflight_library.ps1')
+Copy-Item -LiteralPath (Join-Path $PackageRoot 'core/autologon_preflight_library.ps1') -Destination (Join-Path $fixture 'autologon_preflight_library.ps1')
 function Get-NetConnectionProfile {param($ErrorAction);return [pscustomobject]@{IPv4Connectivity='Disconnected';IPv6Connectivity='NoTraffic'}}
 function Get-CimInstance {param($ClassName,$ErrorAction);[pscustomobject]@{Product='NUC8i7HVB'}}
 $driverFixture=Join-Path $fixture 'driver_pack'

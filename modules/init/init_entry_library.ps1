@@ -204,9 +204,12 @@ try{
  foreach($file in @('oobe_library.ps1','cleanup_oobe.ps1')){Copy-Item -LiteralPath (Join-Path $ModuleRoot $file) -Destination (Join-Path $stage $file)}
  $marker='NUC-INIT-'+[guid]::NewGuid().ToString('N')
  $cleanup='"'+(Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe')+'" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+(Join-Path $stage 'cleanup_oobe.ps1')+'"'
- $xml=New-InitAnswerXml -UserName $name -Password $plain -CleanupCommand $cleanup -Marker $marker
+ $regional=Get-InitOobeRegionalSettings
+ if($regional.Settings.Count){Write-Host ('重開後的初始設定將沿用目前系統：'+(@($regional.Settings.Keys|ForEach-Object {$_+'='+$regional.Settings[$_]}) -join '；'))}
+ foreach($reason in $regional.Skipped){Write-Warning ('未寫入答案檔，初始設定可能仍會詢問：'+$reason)}
+ $xml=New-InitAnswerXml -UserName $name -Password $plain -CleanupCommand $cleanup -Marker $marker -Regional $regional.Settings
  $utf8=New-Object Text.UTF8Encoding($false)
- [IO.File]::WriteAllText((Join-Path $stage 'state.json'),(@{Marker=$marker;UserName=$name;PreparedAt=(Get-Date).ToString('o')}|ConvertTo-Json),$utf8)
+ [IO.File]::WriteAllText((Join-Path $stage 'state.json'),(@{Marker=$marker;UserName=$name;PreparedAt=(Get-Date).ToString('o');RegionalSkipped=@($regional.Skipped)}|ConvertTo-Json),$utf8)
  [IO.File]::WriteAllText((Join-Path $stage 'answer.xml'),$xml,$utf8)
 }catch{
  if(Test-Path -LiteralPath (Join-Path $stage 'state.json')){
@@ -227,7 +230,7 @@ try{
  throw
 }
 Write-Host '帳號設定已準備完成，請現在手動重新啟動；不要再開其他應用程式。' -ForegroundColor Green
-Write-Host '完成剩餘地區／隱私等初始設定，用剛才的本機帳號登入，直接執行 windows.cmd；不需再跑 Init，SSH 由 Windows 第 4 階段處理。'
+Write-Host '重開後初始設定會套用上述地區、鍵盤與時區，並略過授權條款與隱私設定等頁面；若仍出現設定畫面，依畫面完成即可。用剛才的本機帳號登入，直接執行 windows.cmd；不需再跑 Init，SSH 由 Windows 第 4 階段處理。'
 Write-Host ('若初始設定失敗或取消，密碼暫存仍可能存在於 '+$stage+'；不可忽略，請先檢查 cleanup-result.json 與受保護的 answer.xml。')
 
 }

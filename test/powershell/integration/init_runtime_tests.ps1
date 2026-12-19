@@ -34,6 +34,7 @@ function Copy-Item {param($LiteralPath,$Destination);if($script:copyFailure){thr
 function New-LocalUser {throw 'must never create real accounts'}
 function Restart-Computer {throw 'must never reboot'}
 function Start-SshService {throw 'Init must not install SSH'}
+function Get-InitOobeRegionalSettings {param($Sources);return @{Settings=[ordered]@{InputLocale='0411:00000411';SystemLocale='ja-JP';UILanguage='en-US';UserLocale='en-GB';TimeZone='Tokyo Standard Time'};Skipped=[string[]]@('UILanguage：fixture skip reason')}}
 function RunInit {param([string]$ExpectedUserSID='');Invoke-SetupInit -EntryPath $entry -ModuleRoot $module -ExpectedUserSID $ExpectedUserSID}
 function AuditCase {ResetCase;$script:native.Sid='S-1-5-21-1-2-3-500';$script:native.UserSID=$script:native.Sid;$script:ownerExit=0;$script:image='IMAGE_STATE_UNDEPLOYABLE'}
 function Passwords([string]$Second='fixture&<密碼'){$script:first=ConvertTo-SecureString 'fixture&<密碼' -AsPlainText -Force;$script:second=ConvertTo-SecureString $Second -AsPlainText -Force;foreach($item in @('YES','fixture_user',$script:first,$script:second)){$script:queue.Enqueue($item)}}
@@ -76,6 +77,7 @@ try{
  $stage=Join-Path $env:ProgramData 'NUC-Init';$answer=[IO.File]::ReadAllText((Join-Path $stage 'answer.xml'))
  Assert ($script:starts.Count -eq 1 -and $script:starts[0].FilePath -eq $sysprep -and $script:starts[0].ArgumentList -like '/oobe /quit /unattend:*' -and $script:starts[0].ArgumentList -notmatch '/reboot|/generalize') 'Audit只準備sysprep不自動重新開機或generalize'
  Assert ($answer.Contains('fixture_user') -and -not $answer.Contains('fixture&<密碼') -and (Test-Path (Join-Path $stage 'cleanup_oobe.ps1'))) 'Audit answer採原編碼算法並複製明確ModuleRoot清理依賴'
+ Assert ($answer.Contains('<InputLocale>0411:00000411</InputLocale>') -and $answer.Contains('<SystemLocale>ja-JP</SystemLocale>') -and $answer.Contains('<TimeZone>Tokyo Standard Time</TimeZone>') -and $answer.Contains('<ProtectYourPC>3</ProtectYourPC>') -and (Get-Content -LiteralPath (Join-Path $stage 'state.json') -Raw -Encoding UTF8|ConvertFrom-Json).RegionalSkipped -contains 'UILanguage：fixture skip reason') 'Audit answer寫入讀到的地區鍵盤時區並在state記錄略過原因'
  Assert ((Disposed $script:first) -and (Disposed $script:second)) 'Audit成功也finally釋放SecureString'
  AuditCase;Passwords;$script:processExit=5;Reject {RunInit} 'sysprep失敗不假通過'
  Assert ($global:initCleanupCalls -eq 1) 'sysprep失敗呼叫stage自己的清理入口'

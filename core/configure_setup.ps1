@@ -1,9 +1,14 @@
 ﻿#Requires -Version 5.1
-param([string]$UserName=$env:USERNAME,[string]$AutoLogonPassword,[string]$DriverPackagePath,[string]$ExpectedUserSID,[string]$ConfirmedBoard,[string]$ConfirmationComputer,[string]$SelectionRecord,[switch]$NonInteractive)
+param([string]$UserName=$env:USERNAME,[string]$AutoLogonPassword,[string]$DriverPackagePath,[string]$ExpectedUserSID,[string]$ConfirmedBoard,[string]$ConfirmationComputer,[string]$SelectionRecord,[securestring]$AutoLogonCredential,[string]$AutoLogonCredentialPath,[switch]$NonInteractive)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'entry_os_boundary.ps1')
+. (Join-Path $PSScriptRoot 'autologon_preflight_library.ps1')
 $currentSID=Get-SetupEntryIdentity
-if($ExpectedUserSID -and $ExpectedUserSID -ne $currentSID){throw '提權後帳號已改變，請使用原帳號的管理員權限。'}
+if($ExpectedUserSID -and $ExpectedUserSID -ne $currentSID){Remove-SetupAutoLogonHandoff -Path $AutoLogonCredentialPath;throw '提權後帳號已改變，請使用原帳號的管理員權限。'}
+# 提權前已在最開頭輸入並驗證的密碼只經由目前使用者 DPAPI 交接檔帶過來，讀出即刪。
+if($AutoLogonCredentialPath){$AutoLogonCredential=Receive-SetupAutoLogonHandoff -Path $AutoLogonCredentialPath}
+if(-not $AutoLogonCredential -and $AutoLogonPassword){$AutoLogonCredential=ConvertTo-SecureString -String $AutoLogonPassword -AsPlainText -Force}
+$AutoLogonPassword=$null
 if($DriverPackagePath){$DriverPackagePath=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DriverPackagePath)}
 . (Join-Path $PSScriptRoot 'paths.ps1')
 Initialize-NucReports
@@ -15,7 +20,10 @@ if (-not (Test-SetupEntryAdministrator)) {
  # Only a record in the exact allowed shape may enter the elevated command line.
  if($SelectionRecord -and (ConvertFrom-SetupDriverChoiceRecord -Record $SelectionRecord)){$command+=" -SelectionRecord '"+$SelectionRecord+"'"}
  if($NonInteractive){$command+=' -NonInteractive'}
-    Start-SetupEntryElevated -Command $command
+ # 命令列只帶交接檔路徑；路徑由本機產生且固定格式，密碼本身不進命令列。
+ $handoff=if($AutoLogonCredential){Protect-SetupAutoLogonHandoff -Credential $AutoLogonCredential}else{''}
+ if($handoff){$command+=" -AutoLogonCredentialPath '"+$handoff.Replace("'","''")+"'"}
+    try{Start-SetupEntryElevated -Command $command}catch{Remove-SetupAutoLogonHandoff -Path $handoff;throw}
     exit
 }
 . (Join-Path (Split-Path $PSScriptRoot -Parent) 'modules\init\provisioning_library.ps1')
@@ -30,4 +38,5 @@ $startedAt=Get-Date
 # 登記在轉錄結束前執行，結果寫進本輪 Setup log；設定流程沒機會呼叫時才於最後補登記。
 $resumeState=@{Ran=$false}
 $completion={$resumeState.Ran=$true;$null=Invoke-SetupResumeRegistration -PackageRoot $script:NucPackageRoot -Hardware $hardware -StartedAt $startedAt}
+if($AutoLogonCredential){$AutoLogonPassword=[Net.NetworkCredential]::new('',$AutoLogonCredential).Password;$AutoLogonCredential=$null}
 try { Invoke-SetupConfiguration -Hardware $hardware -UserName $UserName -AutoLogonPassword $AutoLogonPassword -DriverPackagePath $DriverPackagePath -ConfirmedBoard $ConfirmedBoard -ConfirmationComputer $ConfirmationComputer -DriverChoice (Resolve-SetupDriverChoice -Record $SelectionRecord -Hardware $hardware) -Completion $completion -NonInteractive:$NonInteractive } finally { $AutoLogonPassword=$null;if(-not $resumeState.Ran){$null=Invoke-SetupResumeRegistration -PackageRoot $script:NucPackageRoot -Hardware $hardware -StartedAt $startedAt} }

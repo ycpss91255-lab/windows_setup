@@ -59,6 +59,8 @@ CI 的 oobe_payload_inspection 獨立使用 script/test/verify_oobe_payload.ps1�
 
 完成 OOBE 的正式帳號桌面只提示執行 windows.cmd，不重新準備帳號。受控準備仍保留現有 answer file、Sysprep 程序、S mode、暫存擁有權及清理防護；同意後只執行 /oobe /quit，不執行 generalize 或自動重開。
 
+產生的 oobeSystem 答案檔除本機帳號外，會寫入執行時讀到的目前系統值：Microsoft-Windows-International-Core 的 InputLocale（使用者語言清單的鍵盤配置 ID；含輸入法時改用語言標記）、SystemLocale、UILanguage（須為已安裝的顯示語言）、UserLocale，以及 Shell-Setup 的 TimeZone；並固定隱藏授權條款、本機帳號與 OEM 註冊頁、設定 ProtectYourPC=3（關閉快速設定）。無法可靠取得的值不猜測、不寫入，Init 逐項顯示原因並記錄於 state.json 的 RegionalSkipped。稽核模式讀到的是映像目前的設定；HideLocalAccountScreen 官方文件註明只對 Server 版生效，保留無害。不使用 SkipMachineOOBE／SkipUserOOBE。依據：[International-Core](https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/unattend/microsoft-windows-international-core)、[Shell-Setup OOBE](https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/unattend/microsoft-windows-shell-setup-oobe)、[TimeZone](https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/unattend/microsoft-windows-shell-setup-timezone)。
+
 依據：[OOBEComplete](https://learn.microsoft.com/en-us/windows/win32/api/oobenotification/nf-oobenotification-oobecomplete)、[Windows Setup States](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/windows-setup-states?view=windows-11)、[Sysprep 選項](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/sysprep-command-line-options?view=windows-11)。此路線用於全新安裝前置，不用來修復已交付或損壞的 Windows。
 
 原生帳號狀態依據：[Microsoft KB3141410](https://learn.microsoft.com/en-us/troubleshoot/windows-client/setup-upgrade-and-drivers/fail-to-turn-off-computer-from-audit-mode)，Audit 的內建 Administrator 可於登入後立即停用；本工具不因此啟用它。

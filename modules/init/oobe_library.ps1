@@ -96,21 +96,74 @@ function Test-InitPassword {
  param([string]$Password)
  return (-not [string]::IsNullOrEmpty($Password) -and $Password.Length -le 127 -and $Password -notmatch '[\x00-\x1f]')
 }
+# Reads the current region, keyboard and time zone for the OOBE answer; values that cannot be confirmed are skipped with a reason, never guessed.
+function Get-InitOobeRegionalSettings {
+ param([hashtable]$Sources)
+ $read=@{
+  LanguageList={@(Get-WinUserLanguageList)}
+  SystemLocale={(Get-WinSystemLocale).Name}
+  UILanguage={$override=Get-WinUILanguageOverride;if($override){$override.Name}else{(Get-UICulture).Name}}
+  UserLocale={(Get-Culture).Name}
+  TimeZone={(Get-TimeZone).Id}
+  InstalledUILanguages={@(Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\MUI\UILanguages' -ErrorAction Stop|ForEach-Object PSChildName)}
+  TimeZoneIds={@([TimeZoneInfo]::GetSystemTimeZones()|ForEach-Object Id)}
+ }
+ if($Sources){foreach($key in $Sources.Keys){$read[$key]=$Sources[$key]}}
+ $settings=[ordered]@{};$skipped=New-Object 'System.Collections.Generic.List[string]'
+ $culture='^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$'
+ function Value([string]$Key){try{$v=& $read[$Key];if($null -eq $v){return ''};return [string]$v}catch{return $null}}
+ try{
+  $tips=@(foreach($language in @(& $read.LanguageList)){foreach($tip in @($language.InputMethodTips)){if($null -ne $tip){[string]$tip}}})
+  $layouts=@($tips|Where-Object {$_ -match '^[0-9A-Fa-f]{4}:[0-9A-Fa-f]{8}$'})
+  $imes=@($tips|Where-Object {$_ -match '^[0-9A-Fa-f]{4}:\{[0-9A-Fa-f-]{36}\}\{[0-9A-Fa-f-]{36}\}$'})
+  if($tips.Count -eq 0){$skipped.Add('InputLocale：使用者語言清單沒有輸入法，未寫入鍵盤設定')}
+  elseif($layouts.Count+$imes.Count -ne $tips.Count){$skipped.Add('InputLocale：有無法辨識格式的輸入法（'+(@($tips|Where-Object {$_ -notin $layouts -and $_ -notin $imes}) -join '、')+'），未寫入鍵盤設定')}
+  elseif($imes.Count -eq 0){$settings.InputLocale=(@($layouts|ForEach-Object {$_.ToUpperInvariant()}|Select-Object -Unique) -join ';')}
+  else{
+   # Microsoft documents InputLocale as LCID:layout or language tags; an IME profile is expressed by its language tag so the format stays uniform.
+   $tags=@($tips|ForEach-Object {[Globalization.CultureInfo]::GetCultureInfo([Convert]::ToInt32($_.Substring(0,4),16)).Name}|Select-Object -Unique)
+   if(@($tags|Where-Object {$_ -notmatch $culture}).Count){$skipped.Add('InputLocale：輸入法語言無法對應語言標記，未寫入鍵盤設定')}else{$settings.InputLocale=($tags -join ';')}
+  }
+ }catch{$skipped.Add('InputLocale：無法讀取使用者語言清單，未寫入鍵盤設定')}
+ $system=Value 'SystemLocale'
+ if($system -match $culture){$settings.SystemLocale=$system}else{$skipped.Add('SystemLocale：無法讀取或格式不符，未寫入系統地區設定')}
+ $ui=Value 'UILanguage'
+ if($ui -notmatch $culture){$skipped.Add('UILanguage：無法讀取或格式不符，未寫入顯示語言')}
+ else{
+  $installed=$null;try{$installed=@(& $read.InstalledUILanguages|ForEach-Object {[string]$_})}catch{}
+  if($null -eq $installed -or $installed.Count -eq 0){$skipped.Add('UILanguage：無法確認已安裝的顯示語言，未寫入顯示語言')}
+  elseif($ui -notin $installed){$skipped.Add('UILanguage：'+$ui+' 不是已安裝的顯示語言，未寫入顯示語言')}
+  else{$settings.UILanguage=$ui}
+ }
+ $user=Value 'UserLocale'
+ if($user -match $culture){$settings.UserLocale=$user}else{$skipped.Add('UserLocale：無法讀取或格式不符，未寫入使用者地區格式')}
+ $zone=Value 'TimeZone'
+ $zones=$null;try{$zones=@(& $read.TimeZoneIds|ForEach-Object {[string]$_})}catch{}
+ if([string]::IsNullOrEmpty($zone)){$skipped.Add('TimeZone：無法讀取目前時區，未寫入時區')}
+ elseif($null -eq $zones -or $zone -cnotin $zones){$skipped.Add('TimeZone：'+$zone+' 不是可確認的系統時區 ID，未寫入時區')}
+ else{$settings.TimeZone=$zone}
+ return @{Settings=$settings;Skipped=[string[]]$skipped.ToArray()}
+}
 function New-InitAnswerXml {
- param([string]$UserName,[string]$Password,[string]$CleanupCommand,[string]$Marker)
+ param([string]$UserName,[string]$Password,[string]$CleanupCommand,[string]$Marker,[Collections.IDictionary]$Regional)
  if($Marker -notmatch '^NUC-INIT-[a-f0-9]{32}$'){throw 'Invalid ownership marker.'}
+ if($null -eq $Regional){$Regional=@{}}
+ foreach($key in $Regional.Keys){if($key -notin @('InputLocale','SystemLocale','UILanguage','UserLocale','TimeZone')){throw ('Unknown regional setting: '+$key)}}
  $ns='urn:schemas-microsoft-com:unattend';$wcm='http://schemas.microsoft.com/WMIConfig/2002/State'
  $doc=New-Object Xml.XmlDocument
  [void]$doc.AppendChild($doc.CreateXmlDeclaration('1.0','utf-8',$null))
  [void]$doc.AppendChild($doc.CreateComment($Marker))
  $root=$doc.CreateElement('unattend',$ns);[void]$doc.AppendChild($root)
  function Element($Parent,[string]$Name,[string]$Text){$e=$doc.CreateElement($Name,$ns);if($PSBoundParameters.ContainsKey('Text')){$e.InnerText=$Text};[void]$Parent.AppendChild($e);return $e}
+ function Component($Parent,[string]$Name){$c=Element $Parent 'component';foreach($pair in @(@('name',$Name),@('processorArchitecture','amd64'),@('publicKeyToken','31bf3856ad364e35'),@('language','neutral'),@('versionScope','nonSxS'))){$c.SetAttribute($pair[0],$pair[1])};return $c}
  $settings=Element $root 'settings';$settings.SetAttribute('pass','oobeSystem')
- $component=Element $settings 'component'
- foreach($pair in @(@('name','Microsoft-Windows-Shell-Setup'),@('processorArchitecture','amd64'),@('publicKeyToken','31bf3856ad364e35'),@('language','neutral'),@('versionScope','nonSxS'))){$component.SetAttribute($pair[0],$pair[1])}
+ $intlKeys=@(@('InputLocale','SystemLocale','UILanguage','UserLocale')|Where-Object {$Regional.Contains($_)})
+ if($intlKeys.Count){$intl=Component $settings 'Microsoft-Windows-International-Core';foreach($key in $intlKeys){[void](Element $intl $key ([string]$Regional[$key]))}}
+ $component=Component $settings 'Microsoft-Windows-Shell-Setup'
+ $first=Element $component 'FirstLogonCommands'
  $oobe=Element $component 'OOBE'
- [void](Element $oobe 'HideOnlineAccountScreens' 'true')
- [void](Element $oobe 'HideWirelessSetupInOOBE' 'true')
+ foreach($pair in @(@('HideEULAPage','true'),@('HideLocalAccountScreen','true'),@('HideOEMRegistrationScreen','true'),@('HideOnlineAccountScreens','true'),@('HideWirelessSetupInOOBE','true'),@('ProtectYourPC','3'))){[void](Element $oobe $pair[0] $pair[1])}
+ if($Regional.Contains('TimeZone')){[void](Element $component 'TimeZone' ([string]$Regional.TimeZone))}
  $accounts=Element $component 'UserAccounts';$locals=Element $accounts 'LocalAccounts';$account=Element $locals 'LocalAccount'
  [void]$account.SetAttribute('action',$wcm,'add')
  [void](Element $account 'Name' $UserName)
@@ -119,7 +172,7 @@ function New-InitAnswerXml {
  # Unattend encoding obscures the value; it is NOT encryption.
  $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Password+'Password'))
  [void](Element $passwordNode 'Value' $encoded);[void](Element $passwordNode 'PlainText' 'false')
- $first=Element $component 'FirstLogonCommands';$command=Element $first 'SynchronousCommand'
+ $command=Element $first 'SynchronousCommand'
  [void]$command.SetAttribute('action',$wcm,'add')
  [void](Element $command 'Order' '1');[void](Element $command 'Description' 'Remove NUC Init temporary answer file')
  [void](Element $command 'CommandLine' $CleanupCommand)
