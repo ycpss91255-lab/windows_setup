@@ -3,6 +3,8 @@
 本文件記錄使用者可見的行為、相容性及遷移要求。詳細實作與驗證紀錄見中文 Git 提交；發布版本與來源提交以 GitHub Release 為準。
 
 ## [Unreleased]
+
+## [v0.2.7] — 2026-12-20
 ### Added（新增）
 
 - 一鍵流程結束後，手動重開機並自動登入進桌面，會自動開啟一個終端機執行重開後驗收（與 `windows.cmd -AfterRestart` 相同），不需再找工具包或輸入資訊，也不跳出 UAC。結束前只把續跑必需的檔案（不含驅動封存檔）複製到 `%ProgramData%\NUC8-Setup\resume`，限 SYSTEM 與管理員存取，續跑前核對來源版本與逐檔 SHA256，不符就停止並說明；因此 `windows.cmd` 跑完後即可拔除 USB。驅動包不在時改讀本機已安裝驅動驗收，找不到驅動包不算失敗。報告寫在 `%ProgramData%\NUC8-Setup\reports`；通過後自動移除登記與暫存，仍需重開時保留並提示，最多自動執行 3 次。手動 `windows.cmd -AfterRestart` 仍可使用。登記在本輪紀錄結束前執行，畫面提示完成前勿重開；檔案暫時被占用或排程服務暫時失敗時自動重試最多 3 次，登記結果、各次錯誤與清除結果寫入工具包 `reports\ResumeRegistration-Result.json` 及本輪 Setup log。
