@@ -216,15 +216,26 @@ func TestCurrentMainReleaseScanReplay(t *testing.T) {
 			}
 		}
 	}
-	const syncMerge = "d86e7640fc936bafabf3447dcc2719d9dd01b877"
-	for _, kind := range []string{"tag", "dispatch_main"} {
-		if err := validateMergeTitlesForEvent(repo, []string{syncMerge}, single(syncMerge), kind); err == nil {
-			t.Fatalf("sync merge accepted for %s", kind)
-		}
-	}
+	// #409：完整範圍的 tag 與 main 手動執行掃描，須以 main push 相同的佇列背書核對接受同步主線合併。
 	dispatch := []byte(fmt.Sprintf(`{"repository":{"full_name":"%s"}}`, fixedRepository))
-	if err := checkEventInRepository(repo, "workflow_dispatch", "refs/heads/main", main, main, dispatch, fixedAnchor, roots); err == nil {
-		t.Fatal("full history dispatch unexpectedly accepted while #409 sync merges remain")
+	if err := checkEventInRepository(repo, "workflow_dispatch", "refs/heads/main", main, main, dispatch, fixedAnchor, roots); err != nil {
+		t.Fatalf("current main dispatch rejected: %v", err)
+	}
+	git("tag", "v0.9.0", main)
+	tagRaw := []byte(fmt.Sprintf(`{"repository":{"full_name":"%s"},"ref":"refs/tags/v0.9.0","after":"%s"}`, fixedRepository, main))
+	if err := checkEventInRepository(repo, "push", "refs/tags/v0.9.0", main, main, tagRaw, fixedAnchor, roots); err != nil {
+		t.Fatalf("current main tag rejected: %v", err)
+	}
+	// 這 15 筆同步合併在未經背書的單筆範圍（無佇列合併、無已核對 main）仍被拒。
+	for _, oid := range currentMainSyncMerges {
+		if title := git("show", "-s", "--format=%s", oid); !strings.HasPrefix(title, "Merge branch 'main' into ") {
+			t.Fatalf("%s is not a sync merge: %s", oid, title)
+		}
+		for _, kind := range []string{"tag", "dispatch_main", "push_main", "merge_group", "pull_request"} {
+			if err := validateMergeTitlesForEvent(repo, []string{oid}, single(oid), kind); err == nil {
+				t.Fatalf("unbacked sync merge %s accepted for %s", oid, kind)
+			}
+		}
 	}
 
 	// 其他不合格合併（含複製豁免提交標題但 SHA 不同者）仍被拒，且不因位於有效合併之下而被略過。
@@ -255,4 +266,23 @@ func TestCurrentMainReleaseScanReplay(t *testing.T) {
 			t.Fatalf("invalid other merge accepted for %s", kind)
 		}
 	}
+}
+
+// currentMainSyncMerges 為 main ae9cc555 中 anchor 之後由「更新分支」產生的同步主線合併（#409）。
+var currentMainSyncMerges = []string{
+	"97dcf5c9757f7065c34aa5a21c3ea0cc7fee85ee",
+	"8d1cf547d5ffce88a5a5babef07b7bc4a5f40c7d",
+	"5f9e5f169da0a7796c1c81c7cc9a5e93615e9b75",
+	"ea1008076d8322099565d6bbd874ec458eb3205a",
+	"b402a11b793370ba798702f199e793a95783adb2",
+	"40e79c7241239599a5c18a64fbc2aa8c15e6409e",
+	"4c9c99877bbeec10e21e4bfc31d847f3d1d5dce1",
+	"d83ac1efc7c0b0c038135cc286eb8c30a3feb894",
+	"ed814fcdde20fd338029a95520c7d22fd62704af",
+	"d86e7640fc936bafabf3447dcc2719d9dd01b877",
+	"7d23220b012baeae667c17bcd7cb62921b7c13e9",
+	"9327d094333aeaa9ec0b51853abb8c908bc33273",
+	"42b270caa5030273b6b4edce6d0ca66ce82ca8c4",
+	"e9aec6b8b23aa2e2c6147756b9f1e270f1eb8227",
+	"9d270c1f6286e9fc41c66c1e0d30fe56ae398b94",
 }
