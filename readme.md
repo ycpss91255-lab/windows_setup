@@ -538,7 +538,7 @@ Windows 啟用由使用者另外處理；本工具不處理 Ubuntu 分割或安�
 1. Apply-AutologonSettings：以目前帳號設定自動登入；密碼透過 Microsoft Autologon 儲存，不寫在工具包腳本。`-Restore` 停用並清除儲存的密碼，見 [自動登入停用與還原](#自動登入停用與還原)。
 2. Apply-PagefileSettings：停用磁碟分頁檔；重開機後完全生效。
 3. Apply-PowerSettings：插電時停用自動睡眠和休眠逾時；停用休眠並移除 `hiberfil.sys`，快速啟動一併停用；保留螢幕逾時設定。詳見[休眠與快速啟動](#休眠與快速啟動)。
-4. Apply-SSHSettings：安裝並啟用 OpenSSH Server；自動啟動，防火牆限制 LocalSubnet。
+4. Apply-SSHSettings：安裝並啟用 OpenSSH Server；自動啟動。防火牆規則 `OpenSSH-Server-In-TCP` 允許所有可路由到此電腦的來源（`RemoteAddress Any`、Profile Any、TCP 22 入站），支援有路由的跨網段 SSH 管理；舊版設定的 LocalSubnet 規則在重跑時升級為 Any，`-VerifyOnly` 會把仍為 LocalSubnet 的規則判為未符合。目前 SSH 仍可用帳號密碼登入，來源不再限本機子網路，請使用強密碼，並只在可信任或另有防護（例如上游防火牆、VPN）的網路使用。
 5. Install-WindowsUpdates：執行本輪 Windows 建議更新，顯示心跳進度並記錄是否需要重開機。
 6. Install-Drivers：NUC8 且已選擇獨立包才核對機型與 SHA256 後安裝；未選包或 Generic 略過。異常裝置仍在驗收中檢查。
 7. Apply-AMDPrivacySettings：NUC8 拒絕 AMD Software 地理位置存取；Generic 略過。已顯示的提示需手動關閉。
@@ -586,7 +586,7 @@ OneDrive 獨立入口為 `modules\debloat\remove_one_drive.cmd`；解除安裝�
 
 Hosts／SSH 獨立入口為 `modules\ssh\apply_hosts_sync.cmd`、`sync_hosts.cmd`、`sync_ssh.cmd`。目前使用者的 `.config\hosts\sites.json` 支援任意站點，透過 Outputs 分別啟用 Hosts／SSH；每 10 秒重新讀取來源，未變更不重寫。SSID 若受定位權限限制，可用 NetworkProfile 或 IPv4Cidr，不會強制開啟定位。框架沒有實際主機清單或私鑰；詳細範例保留在模組內 `modules\ssh\custom_hosts_sync\usage.txt` 與 SSH／hosts README。
 
-`.ssh` 具有 Windows Hidden 屬性；啟用顯示隱藏項目時仍可看見。第 04 模組設定 LocalSubnet 的 IPv4／IPv6 Ping 入站規則，名稱解析與 Ping 分開驗證，沒有關閉防火牆。rsync、SSH-agent、Tab 補全及金鑰部署尚未納入。
+`.ssh` 具有 Windows Hidden 屬性；啟用顯示隱藏項目時仍可看見。第 04 模組設定 LocalSubnet 的 IPv4／IPv6 Ping 入站規則（SSH TCP 22 規則的來源範圍為 Any，見第 4 項模組說明），名稱解析與 Ping 分開驗證，沒有關閉防火牆。rsync、SSH-agent、Tab 補全及金鑰部署尚未納入。
 
 ## 來源包與完整工具包
 
