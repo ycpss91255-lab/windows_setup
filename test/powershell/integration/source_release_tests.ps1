@@ -72,7 +72,7 @@ $workflow=[IO.File]::ReadAllText((Join-Path $root '.github/workflows/windows_tes
 $releaseJob=[regex]::Match($workflow,'(?ms)^  release:\s*$(.*?)(?=^  [a-z][a-z-]*:|\z)').Groups[1].Value
 $releaseIf=[regex]::Match($releaseJob,'(?m)^    if:\s*(.+)$').Groups[1].Value
 $releaseNeeds=[regex]::Match($releaseJob,'(?m)^    needs:\s*(.+)$').Groups[1].Value
-Assert ($releaseIf.StartsWith('always() && ') -and $releaseIf.Contains("needs.ci-rollup.result == 'success'") -and $releaseIf.Contains("github.event_name == 'push'") -and $releaseIf.Contains("startsWith(github.ref, 'refs/tags/')") -and $releaseNeeds.Contains('ci-rollup')) 'CD 只以本次 ci-rollup 成功為門檻，分類略過的上游工作不使標籤發布被略過'
+Assert ($releaseIf.StartsWith('!cancelled() && ') -and $releaseIf.Contains("needs.ci-rollup.result == 'success'") -and $releaseIf.Contains("github.event_name == 'push'") -and $releaseIf.Contains("startsWith(github.ref, 'refs/tags/')") -and $releaseNeeds.Contains('ci-rollup')) 'CD 只以本次 ci-rollup 成功為門檻，分類略過的上游工作不使標籤發布被略過'
 $builderPos=$releaseJob.IndexOf('build_source_release.ps1');$guardPos=$releaseJob.IndexOf('Assert-ReleaseDownloadGuide');$publishPos=$releaseJob.IndexOf('publish_quality_release.ps1')
 Assert ($builderPos -ge 0 -and $guardPos -gt $builderPos -and $publishPos -gt $guardPos -and $releaseJob.Contains('Assert-ReleaseDownloadGuide -Version $env:RELEASE_TAG -Notes $notes')) 'CD 先產說明、按本次標籤核對下載指引後才發布'
 
